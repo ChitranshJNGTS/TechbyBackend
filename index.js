@@ -75,7 +75,12 @@ const userRoutes = require("./routes/UserRoutes");
 const demoInterviewRoutes = require("./routes/DemoInterviewRoutes");
 const paymentRoutes=require("./routes/paymentRoutes");
 const newsRoutes = require("./routes/newsRoutes");
+const recruiterRoutes = require("./routes/recruiterRoutes");
 
+const jobRequirementRoutes = require("./routes/jobRequirementRoutes");
+const candidateRoutes = require("./routes/candidateRoutes");
+const submissionRoutes = require("./routes/submissionRoutes");
+const vendorTrackerRoutes = require("./routes/vendorTrackerRoutes");
 
 
 
@@ -87,6 +92,12 @@ app.use("/api/jobs", jobRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/applications", applicationRoutes);
 app.use("/api/news", newsRoutes);
+app.use("/api/recruiters", recruiterRoutes);
+app.use("/api/vendor-tracker", vendorTrackerRoutes);
+app.use("/api/recruiter/jobs", jobRequirementRoutes);
+app.use("/api/recruiter/candidates", candidateRoutes);
+app.use("/api/recruiter/submissions", submissionRoutes);
+
 // ================= HEALTH CHECK =================
 app.get("/", (req, res) => {
   res.send("🚀 Server running successfully");
