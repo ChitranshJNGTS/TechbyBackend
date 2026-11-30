@@ -318,6 +318,34 @@
 //   }
 // };
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const Submission = require("../models/Submission");
 const JobRequirement = require("../models/JobRequirement");
 const Recruiter = require("../models/Recruiter");
@@ -361,15 +389,15 @@ const formatRate = (job) => {
   return `${currency} ${rate} / ${rateType}`;
 };
 
-// Safely return only vendor-approved history.
+// Safely return vendor-visible status history.
 const getSafeHistory = (history = []) => {
+  if (!Array.isArray(history)) return [];
+
   return history.map((entry) => ({
     status: entry.status || "Updated",
     previousStatus: entry.previousStatus || "",
     date: entry.changedAt || null,
-    note:
-      entry.vendorNote?.trim() ||
-      "Status updated. No additional information shared.",
+    note: entry.note?.trim() || "No note available.",
   }));
 };
 
@@ -412,7 +440,7 @@ exports.searchVendorSubmissions = async (req, res) => {
     }
 
     // =========================================
-    // FIND RECRUITER USING CURRENT NAME ONLY
+    // FIND RECRUITER
     // =========================================
 
     const exactName = new RegExp(
@@ -447,7 +475,9 @@ exports.searchVendorSubmissions = async (req, res) => {
         },
       ],
     })
-      .select("_id name fullName displayName firstName lastName")
+      .select(
+        "_id name fullName displayName firstName lastName workEmail"
+      )
       .lean();
 
     const matchingRecruiters = recruiters.filter(
@@ -467,6 +497,7 @@ exports.searchVendorSubmissions = async (req, res) => {
       return res.status(200).json({
         success: true,
         recruiterFound: false,
+        recruiterWorkEmail: "",
         submissions: [],
         jobs: [],
         message: "No recruiter found with this name.",
@@ -475,9 +506,12 @@ exports.searchVendorSubmissions = async (req, res) => {
 
     const matchedRecruiter = matchingRecruiters[0];
 
-    // IMPORTANT:
-    // All existing submissions and jobs are connected through recruiterId.
-    // The recruiter's name can change without changing this ID.
+    // Only the official work email is exposed.
+    const recruiterWorkEmail = String(
+      matchedRecruiter.workEmail || ""
+    )
+      .trim()
+      .toLowerCase();
 
     // =========================================
     // 1. FETCH PUBLIC JOBS
@@ -502,6 +536,11 @@ exports.searchVendorSubmissions = async (req, res) => {
       clientName: job.clientName || "",
       client: job.clientName || "",
 
+      // Recruiter's official work email
+      workEmail: recruiterWorkEmail,
+      recruiterWorkEmail: recruiterWorkEmail,
+
+      // Location and employment
       location: job.location || "",
       workMode: job.workMode || "",
       employmentType: job.employmentType || "",
@@ -516,11 +555,15 @@ exports.searchVendorSubmissions = async (req, res) => {
       skills: job.requiredSkills || job.skills || [],
       requiredSkills: job.requiredSkills || job.skills || [],
 
-      description: job.jobDescription || job.description || "",
-      jobDescription: job.jobDescription || job.description || "",
+      description:
+        job.jobDescription || job.description || "",
+
+      jobDescription:
+        job.jobDescription || job.description || "",
 
       // Additional job information
       experience: job.experience || job.experienceRequired || "",
+
       experienceRequired:
         job.experienceRequired || job.experience || "",
 
@@ -566,7 +609,7 @@ exports.searchVendorSubmissions = async (req, res) => {
           "vendorFeedback",
           "statusHistory.status",
           "statusHistory.previousStatus",
-          "statusHistory.vendorNote",
+          "statusHistory.note",
           "statusHistory.changedAt",
         ].join(" ")
       )
@@ -576,7 +619,8 @@ exports.searchVendorSubmissions = async (req, res) => {
       })
       .populate({
         path: "jobId",
-        select: "jobTitle clientName location workMode employmentType",
+        select:
+          "jobTitle clientName location workMode employmentType",
       })
       .sort({ submittedAt: -1 })
       .lean();
@@ -615,7 +659,7 @@ exports.searchVendorSubmissions = async (req, res) => {
         publicFeedback: submission.vendorFeedback || "",
         vendorFeedback: submission.vendorFeedback || "",
 
-        // Vendor-approved history only
+        // Vendor-visible status history
         statusHistory: getSafeHistory(
           submission.statusHistory || []
         ),
@@ -629,7 +673,11 @@ exports.searchVendorSubmissions = async (req, res) => {
     return res.status(200).json({
       success: true,
       recruiterFound: true,
+
       recruiterName: getRecruiterName(matchedRecruiter),
+
+      // Official recruiter contact email
+      recruiterWorkEmail: recruiterWorkEmail,
 
       totalJobs: safeJobs.length,
       totalSubmissions: safeSubmissions.length,

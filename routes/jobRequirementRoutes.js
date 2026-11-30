@@ -1,4 +1,3 @@
-
 const express = require("express");
 const router = express.Router();
 
@@ -10,12 +9,17 @@ const {
 const {
   createJob,
   getJobs,
+  getPublicJobs,
   getJob,
   updateJob,
   updateJobStatus,
   deleteJob,
 } = require("../controllers/jobRequirementController");
 
+// PUBLIC API - No token required
+router.get("/public", getPublicJobs);
+
+// All routes below this point require recruiter authentication
 router.use(verifyFirebaseToken, requireRecruiter);
 
 router.post("/", createJob);

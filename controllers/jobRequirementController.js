@@ -12,6 +12,8 @@ const getPagination = (query) => {
 };
 
 // CREATE JOB
+
+// CREATE JOB
 exports.createJob = async (req, res) => {
   try {
     const {
@@ -23,6 +25,8 @@ exports.createJob = async (req, res) => {
       employmentType,
       experienceMin,
       experienceMax,
+      visaType,
+      taxTerm,
       requiredSkills,
       jobDescription,
       payRate,
@@ -55,18 +59,42 @@ exports.createJob = async (req, res) => {
       });
     }
 
+    // Normalize Visa Types
+    const normalizedVisaTypes = Array.isArray(visaType)
+      ? visaType.map((item) => String(item).trim()).filter(Boolean)
+      : typeof visaType === "string"
+        ? visaType.split(/[,;\n]/).map((item) => item.trim()).filter(Boolean)
+        : [];
+
+    // Normalize Tax Terms
+    const normalizedTaxTerms = Array.isArray(taxTerm)
+      ? taxTerm.map((item) => String(item).trim()).filter(Boolean)
+      : typeof taxTerm === "string"
+        ? taxTerm.split(/[,;\n]/).map((item) => item.trim()).filter(Boolean)
+        : [];
+
     const job = await JobRequirement.create({
       recruiterId: req.recruiter._id,
+
       jobTitle,
       clientName,
       vendorName,
       location,
       workMode,
       employmentType,
+
       experienceMin: minExp,
       experienceMax: maxExp,
-      requiredSkills: Array.isArray(requiredSkills) ? requiredSkills : [],
+
+      visaType: normalizedVisaTypes,
+      taxTerm: normalizedTaxTerms,
+
+      requiredSkills: Array.isArray(requiredSkills)
+        ? requiredSkills
+        : [],
+
       jobDescription,
+
       payRate: payRate === "" || payRate == null ? null : Number(payRate),
       rateType,
       currency,
@@ -82,12 +110,14 @@ exports.createJob = async (req, res) => {
     });
   } catch (error) {
     console.error("Create job error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Unable to create job requirement.",
     });
   }
 };
+
 
 // GET ALL JOBS
 exports.getJobs = async (req, res) => {
@@ -180,24 +210,26 @@ exports.updateJob = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid job ID." });
     }
 
-    const allowedFields = [
-      "jobTitle",
-      "clientName",
-      "vendorName",
-      "location",
-      "workMode",
-      "employmentType",
-      "experienceMin",
-      "experienceMax",
-      "requiredSkills",
-      "jobDescription",
-      "payRate",
-      "rateType",
-      "currency",
-      "openings",
-      "priority",
-      "clientDeadline",
-    ];
+   const allowedFields = [
+  "jobTitle",
+  "clientName",
+  "vendorName",
+  "location",
+  "workMode",
+  "employmentType",
+  "experienceMin",
+  "experienceMax",
+  "visaType",
+  "taxTerm",
+  "requiredSkills",
+  "jobDescription",
+  "payRate",
+  "rateType",
+  "currency",
+  "openings",
+  "priority",
+  "clientDeadline",
+];
 
     const updates = {};
 
@@ -316,5 +348,87 @@ exports.deleteJob = async (req, res) => {
   } catch (error) {
     console.error("Delete job error:", error);
     return res.status(500).json({ success: false, message: "Unable to delete job." });
+  }
+};
+// GET PUBLIC JOBS - No Firebase login required
+
+// GET PUBLIC JOBS - No Firebase login required
+exports.getPublicJobs = async (req, res) => {
+  try {
+    const { page, limit, skip } = getPagination(req.query);
+
+    const filter = {
+      status: "Active",
+      vendorVisible: true,
+    };
+
+    if (req.query.workMode && req.query.workMode !== "All") {
+      filter.workMode = req.query.workMode;
+    }
+
+    if (req.query.employmentType && req.query.employmentType !== "All") {
+      filter.employmentType = req.query.employmentType;
+    }
+
+    if (req.query.search?.trim()) {
+      const search = req.query.search.trim().slice(0, 100);
+      const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+      filter.$or = [
+        { jobTitle: { $regex: safeSearch, $options: "i" } },
+        { clientName: { $regex: safeSearch, $options: "i" } },
+        { location: { $regex: safeSearch, $options: "i" } },
+        { requiredSkills: { $regex: safeSearch, $options: "i" } },
+      ];
+    }
+
+    const [jobs, total] = await Promise.all([
+      JobRequirement.find(filter)
+        .populate({
+          path: "recruiterId",
+          select: "name workEmail recruiterWorkEmail",
+        })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .select("-__v")
+        .lean(),
+
+      JobRequirement.countDocuments(filter),
+    ]);
+
+    const formattedJobs = jobs.map((job) => {
+      const recruiter = job.recruiterId || {};
+
+      const recruiterWorkEmail =
+        recruiter.workEmail ||
+        recruiter.recruiterWorkEmail ||
+        "";
+
+      return {
+        ...job,
+        recruiterName: recruiter.name || "",
+        recruiterWorkEmail,
+        workEmail: recruiterWorkEmail,
+      };
+    });
+
+    return res.json({
+      success: true,
+      jobs: formattedJobs,
+      pagination: {
+        total,
+        page,
+        limit,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("Get public jobs error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve jobs.",
+    });
   }
 };

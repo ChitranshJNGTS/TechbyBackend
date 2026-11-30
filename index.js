@@ -22,13 +22,43 @@ app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 // ================= SECURITY MIDDLEWARE =================
 app.use(helmet());
 
-const limiter = rateLimit({
+
+// General API limiter
+const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 200,
-  message: "Too many requests, try again later.",
+  max: 500,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many requests. Please try again later.",
+  },
 });
 
-app.use(limiter);
+// Public jobs limiter
+const publicJobsLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many job listing requests. Please try again later.",
+  },
+});
+
+// Authentication limiter
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many login attempts. Please try again later.",
+  },
+});
+
 
 // ================= BODY PARSER =================
 app.use(express.json());
@@ -81,11 +111,24 @@ const jobRequirementRoutes = require("./routes/jobRequirementRoutes");
 const candidateRoutes = require("./routes/candidateRoutes");
 const submissionRoutes = require("./routes/submissionRoutes");
 const vendorTrackerRoutes = require("./routes/vendorTrackerRoutes");
+const publicJobRequirementRoutes = require("./routes/publicJobRequirementRoutes");
 
 
 
-// API PREFIXES
-app.use("/api/payment",paymentRoutes);
+// Public job listings: higher request limit
+app.use(
+  "/api/recruiter/jobs/public",
+  publicJobsLimiter
+);
+
+// Authentication: stricter limit
+app.use("/api/auth", authLimiter);
+
+// General API protection
+app.use("/api", generalLimiter);
+
+// API ROUTES
+app.use("/api/payment", paymentRoutes);
 app.use("/api/interviews", demoInterviewRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/jobs", jobRoutes);
@@ -94,9 +137,11 @@ app.use("/api/applications", applicationRoutes);
 app.use("/api/news", newsRoutes);
 app.use("/api/recruiters", recruiterRoutes);
 app.use("/api/vendor-tracker", vendorTrackerRoutes);
-app.use("/api/recruiter/jobs", jobRequirementRoutes);
+app.use("/api/recruiter/jobs", jobRequirementRoutes,publicJobsLimiter);
 app.use("/api/recruiter/candidates", candidateRoutes);
 app.use("/api/recruiter/submissions", submissionRoutes);
+app.use("/api/public-job-requirements", publicJobRequirementRoutes);
+
 
 // ================= HEALTH CHECK =================
 app.get("/", (req, res) => {
