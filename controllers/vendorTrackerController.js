@@ -2,6 +2,10 @@
 // const JobRequirement = require("../models/JobRequirement");
 // const Recruiter = require("../models/Recruiter");
 
+// // =========================================
+// // HELPERS
+// // =========================================
+
 // // Normalize recruiter names.
 // const normalizeName = (value = "") =>
 //   String(value).trim().replace(/\s+/g, " ").toLowerCase();
@@ -37,21 +41,22 @@
 //   return `${currency} ${rate} / ${rateType}`;
 // };
 
-// // Safely return only vendor-approved history.
-
+// // Safely return vendor-visible status history.
 // const getSafeHistory = (history = []) => {
+//   if (!Array.isArray(history)) return [];
+
 //   return history.map((entry) => ({
 //     status: entry.status || "Updated",
 //     previousStatus: entry.previousStatus || "",
 //     date: entry.changedAt || null,
-//     note:
-//       entry.vendorNote?.trim() ||
-//       "Status updated. No additional information shared.",
+//     note: entry.note?.trim() || "No note available.",
 //   }));
 // };
 
-
+// // =========================================
 // // POST /api/vendor-tracker/search
+// // =========================================
+
 // exports.searchVendorSubmissions = async (req, res) => {
 //   try {
 //     const originalRecruiterName = String(
@@ -66,7 +71,10 @@
 //       .trim()
 //       .toLowerCase();
 
-//     // Validate recruiter name.
+//     // =========================================
+//     // VALIDATION
+//     // =========================================
+
 //     if (!recruiterName || recruiterName.length > 150) {
 //       return res.status(400).json({
 //         success: false,
@@ -74,7 +82,6 @@
 //       });
 //     }
 
-//     // Validate vendor email.
 //     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 //     if (!vendorEmail || !emailRegex.test(vendorEmail)) {
@@ -84,7 +91,10 @@
 //       });
 //     }
 
-//     // Find recruiter.
+//     // =========================================
+//     // FIND RECRUITER
+//     // =========================================
+
 //     const exactName = new RegExp(
 //       `^${escapeRegex(originalRecruiterName)}$`,
 //       "i"
@@ -117,7 +127,9 @@
 //         },
 //       ],
 //     })
-//       .select("name fullName displayName firstName lastName")
+//       .select(
+//         "_id name fullName displayName firstName lastName workEmail"
+//       )
 //       .lean();
 
 //     const matchingRecruiters = recruiters.filter(
@@ -137,6 +149,7 @@
 //       return res.status(200).json({
 //         success: true,
 //         recruiterFound: false,
+//         recruiterWorkEmail: "",
 //         submissions: [],
 //         jobs: [],
 //         message: "No recruiter found with this name.",
@@ -144,6 +157,13 @@
 //     }
 
 //     const matchedRecruiter = matchingRecruiters[0];
+
+//     // Only the official work email is exposed.
+//     const recruiterWorkEmail = String(
+//       matchedRecruiter.workEmail || ""
+//     )
+//       .trim()
+//       .toLowerCase();
 
 //     // =========================================
 //     // 1. FETCH PUBLIC JOBS
@@ -168,6 +188,11 @@
 //       clientName: job.clientName || "",
 //       client: job.clientName || "",
 
+//       // Recruiter's official work email
+//       workEmail: recruiterWorkEmail,
+//       recruiterWorkEmail: recruiterWorkEmail,
+
+//       // Location and employment
 //       location: job.location || "",
 //       workMode: job.workMode || "",
 //       employmentType: job.employmentType || "",
@@ -190,6 +215,7 @@
 
 //       // Additional job information
 //       experience: job.experience || job.experienceRequired || "",
+
 //       experienceRequired:
 //         job.experienceRequired || job.experience || "",
 
@@ -235,7 +261,7 @@
 //           "vendorFeedback",
 //           "statusHistory.status",
 //           "statusHistory.previousStatus",
-//           "statusHistory.vendorNote",
+//           "statusHistory.note",
 //           "statusHistory.changedAt",
 //         ].join(" ")
 //       )
@@ -245,7 +271,8 @@
 //       })
 //       .populate({
 //         path: "jobId",
-//         select: "jobTitle clientName location workMode employmentType",
+//         select:
+//           "jobTitle clientName location workMode employmentType",
 //       })
 //       .sort({ submittedAt: -1 })
 //       .lean();
@@ -265,7 +292,7 @@
 //         candidateName: candidate.name || "Candidate",
 
 //         // Job details
-//         jobId: job._id || submission.jobId?._id || null,
+//         jobId: job._id || null,
 //         position: job.jobTitle || "Position not available",
 //         jobTitle: job.jobTitle || "Position not available",
 //         client: job.clientName || "Not specified",
@@ -284,9 +311,9 @@
 //         publicFeedback: submission.vendorFeedback || "",
 //         vendorFeedback: submission.vendorFeedback || "",
 
-//         // Vendor-approved history only
+//         // Vendor-visible status history
 //         statusHistory: getSafeHistory(
-//           submission.statusHistory
+//           submission.statusHistory || []
 //         ),
 //       };
 //     });
@@ -298,7 +325,11 @@
 //     return res.status(200).json({
 //       success: true,
 //       recruiterFound: true,
+
 //       recruiterName: getRecruiterName(matchedRecruiter),
+
+//       // Official recruiter contact email
+//       recruiterWorkEmail: recruiterWorkEmail,
 
 //       totalJobs: safeJobs.length,
 //       totalSubmissions: safeSubmissions.length,
@@ -346,6 +377,10 @@
 
 
 
+
+
+
+
 const Submission = require("../models/Submission");
 const JobRequirement = require("../models/JobRequirement");
 const Recruiter = require("../models/Recruiter");
@@ -353,10 +388,6 @@ const Recruiter = require("../models/Recruiter");
 // =========================================
 // HELPERS
 // =========================================
-
-// Normalize recruiter names.
-const normalizeName = (value = "") =>
-  String(value).trim().replace(/\s+/g, " ").toLowerCase();
 
 // Escape special regex characters.
 const escapeRegex = (value = "") =>
@@ -407,13 +438,11 @@ const getSafeHistory = (history = []) => {
 
 exports.searchVendorSubmissions = async (req, res) => {
   try {
-    const originalRecruiterName = String(
-      req.body.recruiterName || ""
+    const recruiterWorkEmail = String(
+      req.body.recruiterWorkEmail || ""
     )
       .trim()
-      .replace(/\s+/g, " ");
-
-    const recruiterName = normalizeName(originalRecruiterName);
+      .toLowerCase();
 
     const vendorEmail = String(req.body.vendorEmail || "")
       .trim()
@@ -423,16 +452,22 @@ exports.searchVendorSubmissions = async (req, res) => {
     // VALIDATION
     // =========================================
 
-    if (!recruiterName || recruiterName.length > 150) {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (
+      !recruiterWorkEmail ||
+      !emailRegex.test(recruiterWorkEmail)
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a valid recruiter name.",
+        message: "Please provide a valid recruiter work email.",
       });
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    if (!vendorEmail || !emailRegex.test(vendorEmail)) {
+    if (
+      !vendorEmail ||
+      !emailRegex.test(vendorEmail)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Please provide a valid vendor email address.",
@@ -440,74 +475,33 @@ exports.searchVendorSubmissions = async (req, res) => {
     }
 
     // =========================================
-    // FIND RECRUITER
+    // FIND RECRUITER USING OFFICIAL WORK EMAIL
     // =========================================
 
-    const exactName = new RegExp(
-      `^${escapeRegex(originalRecruiterName)}$`,
-      "i"
-    );
-
-    const recruiters = await Recruiter.find({
-      $or: [
-        { name: exactName },
-        { fullName: exactName },
-        { displayName: exactName },
-        {
-          $expr: {
-            $eq: [
-              {
-                $toLower: {
-                  $trim: {
-                    input: {
-                      $concat: [
-                        { $ifNull: ["$firstName", ""] },
-                        " ",
-                        { $ifNull: ["$lastName", ""] },
-                      ],
-                    },
-                  },
-                },
-              },
-              recruiterName,
-            ],
-          },
-        },
-      ],
+    const matchedRecruiter = await Recruiter.findOne({
+      workEmail: {
+        $regex: `^${escapeRegex(recruiterWorkEmail)}$`,
+        $options: "i",
+      },
     })
       .select(
         "_id name fullName displayName firstName lastName workEmail"
       )
       .lean();
 
-    const matchingRecruiters = recruiters.filter(
-      (recruiter) =>
-        normalizeName(getRecruiterName(recruiter)) === recruiterName
-    );
-
-    if (matchingRecruiters.length > 1) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "Multiple recruiters have this name. Please contact TechBy support.",
-      });
-    }
-
-    if (matchingRecruiters.length === 0) {
+    if (!matchedRecruiter) {
       return res.status(200).json({
         success: true,
         recruiterFound: false,
         recruiterWorkEmail: "",
         submissions: [],
         jobs: [],
-        message: "No recruiter found with this name.",
+        message: "No recruiter found with this work email.",
       });
     }
 
-    const matchedRecruiter = matchingRecruiters[0];
-
     // Only the official work email is exposed.
-    const recruiterWorkEmail = String(
+    const officialWorkEmail = String(
       matchedRecruiter.workEmail || ""
     )
       .trim()
@@ -537,8 +531,8 @@ exports.searchVendorSubmissions = async (req, res) => {
       client: job.clientName || "",
 
       // Recruiter's official work email
-      workEmail: recruiterWorkEmail,
-      recruiterWorkEmail: recruiterWorkEmail,
+      workEmail: officialWorkEmail,
+      recruiterWorkEmail: officialWorkEmail,
 
       // Location and employment
       location: job.location || "",
@@ -676,8 +670,7 @@ exports.searchVendorSubmissions = async (req, res) => {
 
       recruiterName: getRecruiterName(matchedRecruiter),
 
-      // Official recruiter contact email
-      recruiterWorkEmail: recruiterWorkEmail,
+      recruiterWorkEmail: officialWorkEmail,
 
       totalJobs: safeJobs.length,
       totalSubmissions: safeSubmissions.length,

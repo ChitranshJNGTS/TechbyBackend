@@ -18,6 +18,8 @@ connectDB();
 // ================= APP =================
 const app = express();
 
+// Trust the proxy so Express can read the real client IP.
+app.set("trust proxy", 1);
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 // ================= SECURITY MIDDLEWARE =================
 app.use(helmet());
