@@ -114,8 +114,10 @@ const candidateRoutes = require("./routes/candidateRoutes");
 const submissionRoutes = require("./routes/submissionRoutes");
 const vendorTrackerRoutes = require("./routes/vendorTrackerRoutes");
 const publicJobRequirementRoutes = require("./routes/publicJobRequirementRoutes");
-
-
+const emailApplicationRoutes = require("./routes/emailApplicationRoutes");
+const adminRequirementMailRoutes = require(
+  "./routes/adminRequirementMailRoutes"
+);
 
 // Public job listings: higher request limit
 app.use(
@@ -143,8 +145,11 @@ app.use("/api/recruiter/jobs", jobRequirementRoutes,publicJobsLimiter);
 app.use("/api/recruiter/candidates", candidateRoutes);
 app.use("/api/recruiter/submissions", submissionRoutes);
 app.use("/api/public-job-requirements", publicJobRequirementRoutes);
-
-
+app.use("/api/email-applications", emailApplicationRoutes);
+app.use(
+  "/api/admin/requirement-mail",
+  adminRequirementMailRoutes
+);
 // ================= HEALTH CHECK =================
 app.get("/", (req, res) => {
   res.send("🚀 Server running successfully");

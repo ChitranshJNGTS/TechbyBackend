@@ -8,12 +8,20 @@ const validId = (id) => mongoose.isValidObjectId(id);
 const getPagination = (query) => {
   const page = Math.max(1, parseInt(query.page, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 10));
-  return { page, limit, skip: (page - 1) * limit };
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+  };
 };
 
-// CREATE JOB
+// Check whether the authenticated user is an admin
+const isAdminUser = (req) => {
+  return !!req.admin || req.authRole === "admin";
+};
 
-// CREATE JOB
+// CREATE JOB - Recruiter only
 exports.createJob = async (req, res) => {
   try {
     const {
@@ -59,14 +67,12 @@ exports.createJob = async (req, res) => {
       });
     }
 
-    // Normalize Visa Types
     const normalizedVisaTypes = Array.isArray(visaType)
       ? visaType.map((item) => String(item).trim()).filter(Boolean)
       : typeof visaType === "string"
         ? visaType.split(/[,;\n]/).map((item) => item.trim()).filter(Boolean)
         : [];
 
-    // Normalize Tax Terms
     const normalizedTaxTerms = Array.isArray(taxTerm)
       ? taxTerm.map((item) => String(item).trim()).filter(Boolean)
       : typeof taxTerm === "string"
@@ -118,12 +124,27 @@ exports.createJob = async (req, res) => {
   }
 };
 
-
 // GET ALL JOBS
+// Admin: all recruiters' jobs
+// Recruiter: only their own jobs
 exports.getJobs = async (req, res) => {
   try {
     const { page, limit, skip } = getPagination(req.query);
-    const filter = { recruiterId: req.recruiter._id };
+
+    const isAdmin = isAdminUser(req);
+
+    const filter = {};
+
+    if (!isAdmin) {
+      if (!req.recruiter) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      filter.recruiterId = req.recruiter._id;
+    }
 
     if (req.query.status && req.query.status !== "All") {
       filter.status = req.query.status;
@@ -135,16 +156,22 @@ exports.getJobs = async (req, res) => {
 
     if (req.query.search?.trim()) {
       const search = req.query.search.trim().slice(0, 100);
+      const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
       filter.$or = [
-        { jobTitle: { $regex: search, $options: "i" } },
-        { clientName: { $regex: search, $options: "i" } },
-        { location: { $regex: search, $options: "i" } },
-        { requiredSkills: { $regex: search, $options: "i" } },
+        { jobTitle: { $regex: safeSearch, $options: "i" } },
+        { clientName: { $regex: safeSearch, $options: "i" } },
+        { location: { $regex: safeSearch, $options: "i" } },
+        { requiredSkills: { $regex: safeSearch, $options: "i" } },
       ];
     }
 
     const [jobs, total] = await Promise.all([
       JobRequirement.find(filter)
+        .populate({
+          path: "recruiterId",
+          select: "name email workEmail recruiterWorkEmail",
+        })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
@@ -153,9 +180,37 @@ exports.getJobs = async (req, res) => {
       JobRequirement.countDocuments(filter),
     ]);
 
+    const formattedJobs = jobs.map((job) => {
+      const recruiter =
+        job.recruiterId &&
+        typeof job.recruiterId === "object"
+          ? job.recruiterId
+          : {};
+
+      return {
+        ...job,
+
+        recruiterId: recruiter._id || job.recruiterId || null,
+
+        recruiterName:
+          recruiter.name ||
+          job.recruiterName ||
+          "",
+
+        recruiterEmail:
+          recruiter.workEmail ||
+          recruiter.recruiterWorkEmail ||
+          recruiter.email ||
+          job.recruiterEmail ||
+          job.recruiterWorkEmail ||
+          job.workEmail ||
+          "",
+      };
+    });
+
     return res.json({
       success: true,
-      jobs,
+      jobs: formattedJobs,
       pagination: {
         total,
         page,
@@ -165,6 +220,7 @@ exports.getJobs = async (req, res) => {
     });
   } catch (error) {
     console.error("Get jobs error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve job requirements.",
@@ -173,63 +229,123 @@ exports.getJobs = async (req, res) => {
 };
 
 // GET SINGLE JOB
+// Admin: any job
+// Recruiter: own job only
 exports.getJob = async (req, res) => {
   try {
     if (!validId(req.params.id)) {
-      return res.status(400).json({ success: false, message: "Invalid job ID." });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid job ID.",
+      });
     }
 
-    const job = await JobRequirement.findOne({
+    const isAdmin = isAdminUser(req);
+
+    const filter = {
       _id: req.params.id,
-      recruiterId: req.recruiter._id,
-    }).lean();
+    };
+
+    if (!isAdmin) {
+      if (!req.recruiter) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      filter.recruiterId = req.recruiter._id;
+    }
+
+    const job = await JobRequirement.findOne(filter)
+      .populate({
+        path: "recruiterId",
+        select: "name email workEmail recruiterWorkEmail",
+      })
+      .lean();
 
     if (!job) {
-      return res.status(404).json({ success: false, message: "Job not found." });
+      return res.status(404).json({
+        success: false,
+        message: "Job not found.",
+      });
     }
 
-    const submissionCount = await Submission.countDocuments({
-      recruiterId: req.recruiter._id,
+    const recruiter =
+      job.recruiterId &&
+      typeof job.recruiterId === "object"
+        ? job.recruiterId
+        : {};
+
+    const submissionFilter = {
       jobId: job._id,
-    });
+    };
+
+    if (!isAdmin) {
+      submissionFilter.recruiterId = req.recruiter._id;
+    }
+
+    const submissionCount = await Submission.countDocuments(
+      submissionFilter
+    );
 
     return res.json({
       success: true,
-      job: { ...job, submissionCount },
+      job: {
+        ...job,
+        recruiterId: recruiter._id || job.recruiterId || null,
+        recruiterName: recruiter.name || job.recruiterName || "",
+        recruiterEmail:
+          recruiter.workEmail ||
+          recruiter.recruiterWorkEmail ||
+          recruiter.email ||
+          job.recruiterEmail ||
+          job.recruiterWorkEmail ||
+          job.workEmail ||
+          "",
+        submissionCount,
+      },
     });
   } catch (error) {
     console.error("Get job error:", error);
-    return res.status(500).json({ success: false, message: "Unable to retrieve job." });
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve job.",
+    });
   }
 };
 
-// UPDATE JOB
+// UPDATE JOB - Recruiter only
 exports.updateJob = async (req, res) => {
   try {
     if (!validId(req.params.id)) {
-      return res.status(400).json({ success: false, message: "Invalid job ID." });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid job ID.",
+      });
     }
 
-   const allowedFields = [
-  "jobTitle",
-  "clientName",
-  "vendorName",
-  "location",
-  "workMode",
-  "employmentType",
-  "experienceMin",
-  "experienceMax",
-  "visaType",
-  "taxTerm",
-  "requiredSkills",
-  "jobDescription",
-  "payRate",
-  "rateType",
-  "currency",
-  "openings",
-  "priority",
-  "clientDeadline",
-];
+    const allowedFields = [
+      "jobTitle",
+      "clientName",
+      "vendorName",
+      "location",
+      "workMode",
+      "employmentType",
+      "experienceMin",
+      "experienceMax",
+      "visaType",
+      "taxTerm",
+      "requiredSkills",
+      "jobDescription",
+      "payRate",
+      "rateType",
+      "currency",
+      "openings",
+      "priority",
+      "clientDeadline",
+    ];
 
     const updates = {};
 
@@ -239,20 +355,31 @@ exports.updateJob = async (req, res) => {
       }
     }
 
-    if (updates.experienceMin !== undefined || updates.experienceMax !== undefined) {
+    if (
+      updates.experienceMin !== undefined ||
+      updates.experienceMax !== undefined
+    ) {
       const current = await JobRequirement.findOne({
         _id: req.params.id,
         recruiterId: req.recruiter._id,
       }).lean();
 
       if (!current) {
-        return res.status(404).json({ success: false, message: "Job not found." });
+        return res.status(404).json({
+          success: false,
+          message: "Job not found.",
+        });
       }
 
       const min = Number(updates.experienceMin ?? current.experienceMin);
       const max = Number(updates.experienceMax ?? current.experienceMax);
 
-      if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < min) {
+      if (
+        !Number.isFinite(min) ||
+        !Number.isFinite(max) ||
+        min < 0 ||
+        max < min
+      ) {
         return res.status(400).json({
           success: false,
           message: "Please enter a valid experience range.",
@@ -264,13 +391,22 @@ exports.updateJob = async (req, res) => {
     }
 
     const job = await JobRequirement.findOneAndUpdate(
-      { _id: req.params.id, recruiterId: req.recruiter._id },
+      {
+        _id: req.params.id,
+        recruiterId: req.recruiter._id,
+      },
       { $set: updates },
-      { new: true, runValidators: true }
+      {
+        new: true,
+        runValidators: true,
+      }
     );
 
     if (!job) {
-      return res.status(404).json({ success: false, message: "Job not found." });
+      return res.status(404).json({
+        success: false,
+        message: "Job not found.",
+      });
     }
 
     return res.json({
@@ -280,13 +416,24 @@ exports.updateJob = async (req, res) => {
     });
   } catch (error) {
     console.error("Update job error:", error);
-    return res.status(500).json({ success: false, message: "Unable to update job." });
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update job.",
+    });
   }
 };
 
-// UPDATE JOB STATUS
+// UPDATE JOB STATUS - Recruiter only
 exports.updateJobStatus = async (req, res) => {
   try {
+    if (!validId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid job ID.",
+      });
+    }
+
     const allowed = ["Active", "On Hold", "Closed"];
     const { status } = req.body;
 
@@ -298,44 +445,83 @@ exports.updateJobStatus = async (req, res) => {
     }
 
     const job = await JobRequirement.findOneAndUpdate(
-      { _id: req.params.id, recruiterId: req.recruiter._id },
+      {
+        _id: req.params.id,
+        recruiterId: req.recruiter._id,
+      },
       { $set: { status } },
-      { new: true, runValidators: true }
+      {
+        new: true,
+        runValidators: true,
+      }
     );
 
     if (!job) {
-      return res.status(404).json({ success: false, message: "Job not found." });
+      return res.status(404).json({
+        success: false,
+        message: "Job not found.",
+      });
     }
 
-    return res.json({ success: true, message: "Job status updated.", job });
+    return res.json({
+      success: true,
+      message: "Job status updated.",
+      job,
+    });
   } catch (error) {
     console.error("Update job status error:", error);
-    return res.status(500).json({ success: false, message: "Unable to update job status." });
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update job status.",
+    });
   }
 };
 
-// DELETE JOB - only if no submissions exist
+// DELETE JOB
+// Admin can delete any job
+// Recruiter can delete own job only
+// Jobs with submissions cannot be deleted
 exports.deleteJob = async (req, res) => {
   try {
     if (!validId(req.params.id)) {
-      return res.status(400).json({ success: false, message: "Invalid job ID." });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid job ID.",
+      });
     }
 
-    const job = await JobRequirement.findOne({
+    const isAdmin = isAdminUser(req);
+
+    const filter = {
       _id: req.params.id,
-      recruiterId: req.recruiter._id,
-    });
+    };
+
+    if (!isAdmin) {
+      if (!req.recruiter) {
+        return res.status(401).json({
+          success: false,
+          message: "Authentication required.",
+        });
+      }
+
+      filter.recruiterId = req.recruiter._id;
+    }
+
+    const job = await JobRequirement.findOne(filter);
 
     if (!job) {
-      return res.status(404).json({ success: false, message: "Job not found." });
+      return res.status(404).json({
+        success: false,
+        message: "Job not found or you are not authorized to delete it.",
+      });
     }
 
-    const count = await Submission.countDocuments({
-      recruiterId: req.recruiter._id,
+    const submissionCount = await Submission.countDocuments({
       jobId: job._id,
     });
 
-    if (count > 0) {
+    if (submissionCount > 0) {
       return res.status(409).json({
         success: false,
         message: "This job has submissions. Close it instead of deleting it.",
@@ -344,15 +530,23 @@ exports.deleteJob = async (req, res) => {
 
     await job.deleteOne();
 
-    return res.json({ success: true, message: "Job deleted successfully." });
+    return res.json({
+      success: true,
+      message: isAdmin
+        ? "Job deleted successfully by admin."
+        : "Job deleted successfully.",
+    });
   } catch (error) {
     console.error("Delete job error:", error);
-    return res.status(500).json({ success: false, message: "Unable to delete job." });
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to delete job.",
+    });
   }
 };
-// GET PUBLIC JOBS - No Firebase login required
 
-// GET PUBLIC JOBS - No Firebase login required
+// GET PUBLIC JOBS - No login required
 exports.getPublicJobs = async (req, res) => {
   try {
     const { page, limit, skip } = getPagination(req.query);
@@ -366,7 +560,10 @@ exports.getPublicJobs = async (req, res) => {
       filter.workMode = req.query.workMode;
     }
 
-    if (req.query.employmentType && req.query.employmentType !== "All") {
+    if (
+      req.query.employmentType &&
+      req.query.employmentType !== "All"
+    ) {
       filter.employmentType = req.query.employmentType;
     }
 
@@ -398,18 +595,39 @@ exports.getPublicJobs = async (req, res) => {
     ]);
 
     const formattedJobs = jobs.map((job) => {
-      const recruiter = job.recruiterId || {};
+      const recruiter =
+        job.recruiterId &&
+        typeof job.recruiterId === "object"
+          ? job.recruiterId
+          : {};
 
-      const recruiterWorkEmail =
-        recruiter.workEmail ||
-        recruiter.recruiterWorkEmail ||
-        "";
+      const officialEmail = String(
+        recruiter._id
+          ? (
+              recruiter.workEmail ||
+              recruiter.recruiterWorkEmail ||
+              job.recruiterEmail ||
+              job.recruiterWorkEmail ||
+              job.workEmail ||
+              ""
+            )
+          : (
+              job.recruiterEmail ||
+              job.recruiterWorkEmail ||
+              job.workEmail ||
+              ""
+            )
+      )
+        .trim()
+        .toLowerCase();
 
       return {
         ...job,
-        recruiterName: recruiter.name || "",
-        recruiterWorkEmail,
-        workEmail: recruiterWorkEmail,
+        recruiterId: recruiter._id || null,
+        recruiterName: recruiter.name || job.recruiterName || "",
+        recruiterEmail: officialEmail,
+        recruiterWorkEmail: officialEmail,
+        workEmail: officialEmail,
       };
     });
 

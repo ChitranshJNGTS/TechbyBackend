@@ -2,183 +2,243 @@
 const mongoose = require("mongoose");
 const JobRequirement = require("../models/JobRequirement");
 
-const formatJob = (job) => {
-  const data = job.toObject ? job.toObject() : job;
+// ==========================================
+// PAGINATION
+// ==========================================
+const getPagination = (query = {}) => {
+  const page = Math.max(1, Number(query.page) || 1);
 
-  const experience =
-    data.experienceMin || data.experienceMax
-      ? `${data.experienceMin || 0}-${data.experienceMax || 0} Years`
-      : "";
-
-  const rate =
-    data.payRate !== null && data.payRate !== undefined
-      ? `${data.currency || "USD"} ${data.payRate} / ${data.rateType || "Hourly"}`
-      : "";
+  const limit = Math.min(
+    100,
+    Math.max(1, Number(query.limit) || 10)
+  );
 
   return {
-    _id: data._id,
-    title: data.jobTitle,
-    jobTitle: data.jobTitle,
-
-    clientName: data.clientName || "",
-    client: data.clientName || "",
-
-    workEmail: data.recruiterEmail || "",
-    recruiterWorkEmail: data.recruiterEmail || "",
-
-    recruiterName: data.recruiterName || "",
-
-    location: data.location || "",
-    workMode: data.workMode || "Onsite",
-    employmentType: data.employmentType || "Contract",
-
-    rate,
-    payRate: data.payRate,
-    currency: data.currency || "USD",
-    rateType: data.rateType || "Hourly",
-
-    skills: data.requiredSkills || [],
-    requiredSkills: data.requiredSkills || [],
-
-    description: data.jobDescription || "",
-    jobDescription: data.jobDescription || "",
-
-    experience,
-    experienceRequired: experience,
-
-    responsibilities: data.responsibilities || [],
-    qualifications: data.qualifications || [],
-    requirements: data.requirements || [],
-    benefits: data.benefits || [],
-
-    openings: data.openings || 1,
-    jobType: data.jobType || "",
-    industry: data.industry || "",
-    category: data.category || "",
-
-    status: data.status || "Active",
-    vendorVisible: data.vendorVisible !== false,
-
-    postedAt: data.createdAt,
-    createdAt: data.createdAt,
-    updatedAt: data.updatedAt,
+    page,
+    limit,
+    skip: (page - 1) * limit,
   };
 };
 
-// CREATE INDEPENDENT JOB
-exports.createPublicJob = async (req, res) => {
+// ==========================================
+// NORMALIZE ARRAY FIELDS
+// ==========================================
+const normalizeArray = (value) => {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => String(item).trim())
+      .filter(Boolean);
+  }
+
+  if (typeof value === "string") {
+    return value
+      .split(/[,;\n]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  return [];
+};
+
+// ==========================================
+// FORMAT PUBLIC JOB
+// ==========================================
+const formatJob = (job) => {
+  if (!job) return null;
+
+  const data = job.toObject
+    ? job.toObject()
+    : job;
+
+  const recruiter =
+    data.recruiterId &&
+    typeof data.recruiterId === "object"
+      ? data.recruiterId
+      : {};
+
+  // Authenticated jobs:
+  // Prefer the current official recruiter work email.
+  //
+  // Independent public jobs:
+  // Use the email saved in JobRequirement.
+
+  const officialEmail = String(
+    recruiter.workEmail ||
+    recruiter.recruiterWorkEmail ||
+    data.recruiterEmail ||
+    data.recruiterWorkEmail ||
+    data.workEmail ||
+    ""
+  )
+    .trim()
+    .toLowerCase();
+
+  return {
+    ...data,
+
+    recruiterId:
+      recruiter._id ||
+      data.recruiterId ||
+      null,
+
+    recruiterName:
+      recruiter.name ||
+      data.recruiterName ||
+      "",
+
+    recruiterEmail: officialEmail,
+    recruiterWorkEmail: officialEmail,
+    workEmail: officialEmail,
+  };
+};
+
+// ==========================================
+// CREATE PUBLIC JOB
+// POST /api/public-jobs
+// ==========================================
+exports.createPublicJob = async (req, res, next) => {
   try {
     const {
       jobTitle,
       title,
-      clientName,
-      client,
+      vendorName,
       recruiterName,
       recruiterEmail,
       recruiterWorkEmail,
       workEmail,
-      vendorName,
+      clientName,
       location,
       workMode,
       employmentType,
       experienceMin,
       experienceMax,
       requiredSkills,
-      skills,
       jobDescription,
       description,
-      responsibilities,
-      qualifications,
-      requirements,
-      benefits,
       payRate,
       rateType,
       currency,
       openings,
-      jobType,
-      industry,
-      category,
+      visaType,
+      taxTerm,
       priority,
-      clientDeadline,
-      vendorVisible,
-      status,
     } = req.body;
 
-    const finalTitle = (jobTitle || title || "").trim();
-    const finalLocation = (location || "").trim();
-    const finalDescription = (jobDescription || description || "").trim();
+    // --------------------------------------
+    // BASIC FIELD NORMALIZATION
+    // --------------------------------------
+    const finalJobTitle = String(
+      jobTitle || title || ""
+    ).trim();
 
-    if (!finalTitle || !finalLocation || !finalDescription) {
+    const finalDescription = String(
+      jobDescription || description || ""
+    ).trim();
+
+    const finalRecruiterEmail = String(
+      recruiterEmail ||
+      recruiterWorkEmail ||
+      workEmail ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+
+    const finalLocation = String(
+      location || ""
+    ).trim();
+
+    // --------------------------------------
+    // REQUIRED FIELD VALIDATION
+    // --------------------------------------
+    if (!finalJobTitle) {
       return res.status(400).json({
         success: false,
-        message: "Job title, location and job description are required.",
+        message: "Job title is required.",
       });
     }
 
-    const minExp = Number(experienceMin ?? 0);
-    const maxExp = Number(experienceMax ?? 0);
-
-    if (
-      !Number.isFinite(minExp) ||
-      !Number.isFinite(maxExp) ||
-      minExp < 0 ||
-      maxExp < minExp
-    ) {
+    if (!finalLocation) {
       return res.status(400).json({
         success: false,
-        message: "Invalid experience range.",
+        message: "Location is required.",
       });
     }
 
-    const finalRate =
-      payRate === "" || payRate === null || payRate === undefined
-        ? null
-        : Number(payRate);
-
-    if (
-      finalRate !== null &&
-      (!Number.isFinite(finalRate) || finalRate < 0)
-    ) {
+    if (!finalDescription) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a valid pay rate.",
+        message: "Job description is required.",
       });
     }
 
-    const finalOpenings = Number(openings ?? 1);
-
-    if (!Number.isInteger(finalOpenings) || finalOpenings < 1) {
+    if (!finalRecruiterEmail) {
       return res.status(400).json({
         success: false,
-        message: "Openings must be at least 1.",
+        message: "Recruiter work email is required.",
       });
     }
 
-    const allowedModes = ["Remote", "Hybrid", "Onsite"];
+    const validEmail =
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!validEmail.test(finalRecruiterEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid recruiter email.",
+      });
+    }
+
+    // --------------------------------------
+    // ENUM VALIDATION
+    // --------------------------------------
+    const finalWorkMode = workMode || "Remote";
+
+    const finalEmploymentType =
+      employmentType || "Contract";
+
+    const finalRateType = rateType || "Hourly";
+
+    const finalPriority = priority || "Medium";
+
+    const allowedWorkModes = [
+      "Remote",
+      "Hybrid",
+      "Onsite",
+    ];
+
     const allowedEmploymentTypes = [
       "Contract",
       "Full-time",
       "Part-time",
       "Contract-to-Hire",
     ];
-    const allowedRateTypes = ["Hourly", "Annual", "Monthly"];
-    const allowedStatuses = ["Active", "On Hold", "Closed"];
-    const allowedPriorities = ["Low", "Medium", "High", "Urgent"];
 
-    const finalWorkMode = workMode || "Onsite";
-    const finalEmploymentType = employmentType || "Contract";
-    const finalRateType = rateType || "Hourly";
-    const finalStatus = status || "Active";
-    const finalPriority = priority || "Medium";
+    const allowedRateTypes = [
+      "Hourly",
+      "Annual",
+      "Monthly",
+    ];
 
-    if (!allowedModes.includes(finalWorkMode)) {
+    const allowedPriorities = [
+      "Low",
+      "Medium",
+      "High",
+      "Urgent",
+    ];
+
+    if (!allowedWorkModes.includes(finalWorkMode)) {
       return res.status(400).json({
         success: false,
         message: "Invalid work mode.",
       });
     }
 
-    if (!allowedEmploymentTypes.includes(finalEmploymentType)) {
+    if (
+      !allowedEmploymentTypes.includes(
+        finalEmploymentType
+      )
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid employment type.",
@@ -192,13 +252,6 @@ exports.createPublicJob = async (req, res) => {
       });
     }
 
-    if (!allowedStatuses.includes(finalStatus)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid job status.",
-      });
-    }
-
     if (!allowedPriorities.includes(finalPriority)) {
       return res.status(400).json({
         success: false,
@@ -206,145 +259,262 @@ exports.createPublicJob = async (req, res) => {
       });
     }
 
-    const finalRecruiterEmail = (
-      recruiterEmail ||
-      recruiterWorkEmail ||
-      workEmail ||
-      ""
-    ).trim().toLowerCase();
+    // --------------------------------------
+    // EXPERIENCE VALIDATION
+    // --------------------------------------
+    const minExperience = Number(
+      experienceMin ?? 0
+    );
 
+    const maxExperience = Number(
+      experienceMax ?? 0
+    );
+
+    if (
+      !Number.isFinite(minExperience) ||
+      !Number.isFinite(maxExperience) ||
+      minExperience < 0 ||
+      maxExperience < minExperience
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid experience range.",
+      });
+    }
+
+    // --------------------------------------
+    // PAY RATE VALIDATION
+    // --------------------------------------
+    const finalPayRate =
+      payRate === "" || payRate == null
+        ? null
+        : Number(payRate);
+
+    if (
+      finalPayRate !== null &&
+      (
+        !Number.isFinite(finalPayRate) ||
+        finalPayRate < 0
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid pay rate.",
+      });
+    }
+
+    // --------------------------------------
+    // OPENINGS VALIDATION
+    // --------------------------------------
+    const finalOpenings =
+      openings === "" || openings == null
+        ? 1
+        : Number(openings);
+
+    if (
+      !Number.isInteger(finalOpenings) ||
+      finalOpenings < 1
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Openings must be at least 1.",
+      });
+    }
+
+    // --------------------------------------
+    // CREATE INDEPENDENT PUBLIC JOB
+    // --------------------------------------
     const job = await JobRequirement.create({
-      // No recruiter login is required.
+      // Independent public job
       recruiterId: null,
 
-      recruiterName: recruiterName || "",
+      recruiterName: String(
+        recruiterName || ""
+      ).trim(),
+
+      // IMPORTANT: Save the recruiter email
+      // directly in the JobRequirement document.
       recruiterEmail: finalRecruiterEmail,
 
-      jobTitle: finalTitle,
-      clientName: clientName || client || "",
-      vendorName: vendorName || "",
+      vendorName: String(
+        vendorName || ""
+      ).trim(),
+
+      vendorVisible: true,
+
+      jobTitle: finalJobTitle,
+
+      visaType: normalizeArray(visaType),
+
+      taxTerm: normalizeArray(taxTerm),
+
+      clientName: String(
+        clientName || ""
+      ).trim(),
 
       location: finalLocation,
+
       workMode: finalWorkMode,
+
       employmentType: finalEmploymentType,
 
-      experienceMin: minExp,
-      experienceMax: maxExp,
+      experienceMin: minExperience,
 
-      requiredSkills: Array.isArray(requiredSkills)
-        ? requiredSkills
-        : Array.isArray(skills)
-        ? skills
-        : [],
+      experienceMax: maxExperience,
+
+      requiredSkills: normalizeArray(
+        requiredSkills
+      ),
 
       jobDescription: finalDescription,
 
-      responsibilities: Array.isArray(responsibilities)
-        ? responsibilities
-        : [],
+      payRate: finalPayRate,
 
-      qualifications: Array.isArray(qualifications)
-        ? qualifications
-        : [],
-
-      requirements: Array.isArray(requirements)
-        ? requirements
-        : [],
-
-      benefits: Array.isArray(benefits)
-        ? benefits
-        : [],
-
-      payRate: finalRate,
       rateType: finalRateType,
-      currency: currency || "USD",
+
+      currency: String(currency || "USD").trim(),
+
       openings: finalOpenings,
 
-      jobType: jobType || "",
-      industry: industry || "",
-      category: category || "",
+      status: "Active",
 
       priority: finalPriority,
-      status: finalStatus,
-      vendorVisible: vendorVisible !== false,
-
-      clientDeadline: clientDeadline || null,
     });
 
     return res.status(201).json({
       success: true,
-      message: "Job requirement created successfully.",
+      message: "Public job created successfully.",
       job: formatJob(job),
     });
-  } catch (error) {
-    console.error("Create independent job error:", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Unable to create job requirement.",
-    });
+  } catch (error) {
+    console.error("Create public job error:", error);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    next(error);
   }
 };
 
-// GET PUBLIC JOBS
-exports.getPublicJobs = async (req, res) => {
+// ==========================================
+// GET ALL PUBLIC JOBS
+// GET /api/public-jobs
+// ==========================================
+exports.getPublicJobs = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(
-      100,
-      Math.max(1, parseInt(req.query.limit, 10) || 20)
-    );
+    const {
+      page,
+      limit,
+      skip,
+    } = getPagination(req.query);
+
+    const {
+      search,
+      workMode,
+      employmentType,
+    } = req.query;
 
     const filter = {
       status: "Active",
       vendorVisible: true,
     };
 
-    if (req.query.search?.trim()) {
-      const search = req.query.search.trim().slice(0, 100);
+    // --------------------------------------
+    // WORK MODE FILTER
+    // --------------------------------------
+    if (workMode && workMode !== "All") {
+      filter.workMode = workMode;
+    }
+
+    // --------------------------------------
+    // EMPLOYMENT TYPE FILTER
+    // --------------------------------------
+    if (
+      employmentType &&
+      employmentType !== "All"
+    ) {
+      filter.employmentType = employmentType;
+    }
+
+    // --------------------------------------
+    // SEARCH FILTER
+    // --------------------------------------
+    if (search && String(search).trim()) {
+      const searchRegex = new RegExp(
+        String(search)
+          .trim()
+          .slice(0, 100)
+          .replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "i"
+      );
 
       filter.$or = [
-        { jobTitle: { $regex: search, $options: "i" } },
-        { clientName: { $regex: search, $options: "i" } },
-        { location: { $regex: search, $options: "i" } },
-        { requiredSkills: { $regex: search, $options: "i" } },
+        { jobTitle: searchRegex },
+        { clientName: searchRegex },
+        { location: searchRegex },
+        { requiredSkills: searchRegex },
+        { jobDescription: searchRegex },
       ];
     }
 
+    // --------------------------------------
+    // FETCH JOBS
+    // --------------------------------------
     const [jobs, total] = await Promise.all([
       JobRequirement.find(filter)
+        .populate({
+          path: "recruiterId",
+          select: "name workEmail recruiterWorkEmail",
+        })
         .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
+        .skip(skip)
         .limit(limit)
+        .select("-__v")
         .lean(),
 
       JobRequirement.countDocuments(filter),
     ]);
 
-    return res.json({
+    // --------------------------------------
+    // FORMAT JOBS
+    // --------------------------------------
+    const formattedJobs = jobs.map(formatJob);
+
+    return res.status(200).json({
       success: true,
-      jobs: jobs.map(formatJob),
+
+      jobs: formattedJobs,
+
       pagination: {
         total,
         page,
         limit,
-        pages: Math.ceil(total / limit),
+        totalPages: Math.ceil(total / limit),
+        hasNextPage: page * limit < total,
+        hasPrevPage: page > 1,
       },
     });
+
   } catch (error) {
     console.error("Get public jobs error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to retrieve jobs.",
-    });
+    next(error);
   }
 };
 
+// ==========================================
 // GET SINGLE PUBLIC JOB
-exports.getPublicJob = async (req, res) => {
+// GET /api/public-jobs/:id
+// ==========================================
+exports.getPublicJob = async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
         message: "Invalid job ID.",
@@ -352,10 +522,16 @@ exports.getPublicJob = async (req, res) => {
     }
 
     const job = await JobRequirement.findOne({
-      _id: req.params.id,
+      _id: id,
       status: "Active",
       vendorVisible: true,
-    }).lean();
+    })
+      .populate({
+        path: "recruiterId",
+        select: "name workEmail recruiterWorkEmail",
+      })
+      .select("-__v")
+      .lean();
 
     if (!job) {
       return res.status(404).json({
@@ -364,16 +540,13 @@ exports.getPublicJob = async (req, res) => {
       });
     }
 
-    return res.json({
+    return res.status(200).json({
       success: true,
       job: formatJob(job),
     });
-  } catch (error) {
-    console.error("Get public job error:", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Unable to retrieve job.",
-    });
+  } catch (error) {
+    console.error("Get single public job error:", error);
+    next(error);
   }
 };
