@@ -1,8 +1,11 @@
 
 // const nodemailer = require("nodemailer");
 // const mongoose = require("mongoose");
-
 // const JobRequirement = require("../models/JobRequirement");
+
+// // ==========================================
+// // HELPERS
+// // ==========================================
 
 // const escapeHtml = (value = "") =>
 //   String(value).replace(/[&<>"']/g, (char) => {
@@ -17,7 +20,15 @@
 //     return entities[char];
 //   });
 
-// // SMTP transporter
+// const isValidEmail = (email) =>
+//   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+//     String(email || "").trim()
+//   );
+
+// // ==========================================
+// // SMTP TRANSPORTER
+// // ==========================================
+
 // const transporter = nodemailer.createTransport({
 //   host: process.env.SMTP_HOST,
 //   port: Number(process.env.SMTP_PORT || 465),
@@ -26,29 +37,50 @@
 //     user: process.env.SMTP_USER,
 //     pass: process.env.SMTP_PASS,
 //   },
+//   connectionTimeout: 15000,
+//   greetingTimeout: 15000,
+//   socketTimeout: 30000,
 // });
+
+// // ==========================================
+// // SUBMIT JOB APPLICATION
+// // ==========================================
 
 // const submitJobApplication = async (req, res) => {
 //   try {
 //     const {
 //       jobId,
 //       fullName,
-//       email,
-//       phone,
-//       currentLocation,
+//       openToRelocate,
 //       visaStatus,
-//       experience,
-//     } = req.body;
+//       vendorName,
+//       vendorEmail,
+//     } = req.body || {};
 
-//     // 1. Validate required candidate fields
+//     // ======================================
+//     // 1. NORMALIZE INPUTS
+//     // ======================================
+
+//     const cleanJobId = String(jobId || "").trim();
+//     const cleanFullName = String(fullName || "").trim();
+//     const cleanRelocation = String(openToRelocate || "").trim();
+//     const cleanVisaStatus = String(visaStatus || "").trim();
+//     const cleanVendorName = String(vendorName || "").trim();
+//     const cleanVendorEmail = String(vendorEmail || "")
+//       .trim()
+//       .toLowerCase();
+
+//     // ======================================
+//     // 2. REQUIRED FIELD VALIDATION
+//     // ======================================
+
 //     if (
-//       !jobId ||
-//       !fullName?.trim() ||
-//       !email?.trim() ||
-//       !phone?.trim() ||
-//       !currentLocation?.trim() ||
-//       !visaStatus?.trim() ||
-//       !experience?.trim()
+//       !cleanJobId ||
+//       !cleanFullName ||
+//       !cleanRelocation ||
+//       !cleanVisaStatus ||
+//       !cleanVendorName ||
+//       !cleanVendorEmail
 //     ) {
 //       return res.status(400).json({
 //         success: false,
@@ -56,44 +88,91 @@
 //       });
 //     }
 
-//     // 2. Validate MongoDB job ID
-//     if (!mongoose.Types.ObjectId.isValid(jobId)) {
+//     // ======================================
+//     // 3. JOB ID VALIDATION
+//     // ======================================
+
+//     if (!mongoose.Types.ObjectId.isValid(cleanJobId)) {
 //       return res.status(400).json({
 //         success: false,
 //         message: "Invalid job ID.",
 //       });
 //     }
 
-//     const normalizedEmail = email.trim().toLowerCase();
+//     // ======================================
+//     // 4. CANDIDATE NAME VALIDATION
+//     // ======================================
 
-//     // 3. Validate candidate email
-//     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+//     if (cleanFullName.length > 100) {
 //       return res.status(400).json({
 //         success: false,
-//         message: "Please enter a valid email address.",
+//         message: "Candidate name cannot exceed 100 characters.",
 //       });
 //     }
 
-//     // 4. Validate field lengths
+//     // ======================================
+//     // 5. RELOCATION VALIDATION
+//     // ======================================
+
+//     if (!["Yes", "No"].includes(cleanRelocation)) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Please select a valid relocation option.",
+//       });
+//     }
+
+//     // ======================================
+//     // 6. VISA STATUS VALIDATION
+//     // ======================================
+
+//     const allowedVisaStatuses = [
+//       "US Citizen",
+//       "Green Card",
+//       "H1B",
+//       "H4 EAD",
+//       "L2 EAD",
+//       "OPT",
+//       "CPT",
+//       "Other",
+//       "Not Specified",
+//     ];
+
+//     if (!allowedVisaStatuses.includes(cleanVisaStatus)) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Please select a valid visa status.",
+//       });
+//     }
+
+//     // ======================================
+//     // 7. VENDOR VALIDATION
+//     // ======================================
+
 //     if (
-//       fullName.trim().length > 100 ||
-//       normalizedEmail.length > 254 ||
-//       phone.trim().length > 30 ||
-//       currentLocation.trim().length > 150 ||
-//       visaStatus.trim().length > 80 ||
-//       experience.trim().length > 50
+//       cleanVendorName.length > 150 ||
+//       cleanVendorEmail.length > 254
 //     ) {
 //       return res.status(400).json({
 //         success: false,
-//         message: "One or more fields exceed the allowed length.",
+//         message: "Vendor information exceeds the allowed length.",
 //       });
 //     }
 
-//     // 5. Validate uploaded resume
+//     if (!isValidEmail(cleanVendorEmail)) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Please enter a valid vendor email address.",
+//       });
+//     }
+
+//     // ======================================
+//     // 8. RESUME VALIDATION
+//     // ======================================
+
 //     if (!req.file) {
 //       return res.status(400).json({
 //         success: false,
-//         message: "Please upload your resume.",
+//         message: "Please upload the candidate's resume.",
 //       });
 //     }
 
@@ -103,15 +182,33 @@
 //       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 //     ];
 
-//     if (!allowedMimeTypes.includes(req.file.mimetype)) {
+//     const allowedExtensions = /\.(pdf|doc|docx)$/i;
+
+//     if (
+//       !allowedMimeTypes.includes(req.file.mimetype) ||
+//       !allowedExtensions.test(req.file.originalname || "")
+//     ) {
 //       return res.status(400).json({
 //         success: false,
 //         message: "Only PDF, DOC and DOCX resumes are accepted.",
 //       });
 //     }
 
-//     // 6. Fetch job and populate recruiter official work email
-//     const job = await JobRequirement.findById(jobId)
+//     if (
+//       !Buffer.isBuffer(req.file.buffer) ||
+//       req.file.size > 5 * 1024 * 1024
+//     ) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Resume must not exceed 5 MB.",
+//       });
+//     }
+
+//     // ======================================
+//     // 9. FETCH JOB AND RECRUITER EMAIL
+//     // ======================================
+
+//     const job = await JobRequirement.findById(cleanJobId)
 //       .populate("recruiterId", "workEmail name")
 //       .lean();
 
@@ -122,29 +219,36 @@
 //       });
 //     }
 
-//     // 7. Check whether applications are open
-//     if (job.status && job.status !== "Active") {
+//     // ======================================
+//     // 10. CHECK JOB STATUS
+//     // ======================================
+
+//     if (String(job.status || "Active").toLowerCase() !== "active") {
 //       return res.status(400).json({
 //         success: false,
 //         message: "Applications are not currently open for this job.",
 //       });
 //     }
 
-//     // 8. Get official recruiter work email.
-//     // Priority:
-//     // a. Populated recruiter's workEmail
-//     // b. Job's recruiterWorkEmail
-//     // c. Job's workEmail
-//     //
-//     // Never use recruiterEmail or personal Firebase login email.
+//     // ======================================
+//     // 11. RESOLVE RECRUITER EMAIL
+//     // ======================================
+
 //     const recruiterEmail = String(
 //       job.recruiterId?.workEmail ||
 //       job.recruiterWorkEmail ||
 //       job.workEmail ||
+//       job.recruiterEmail ||
 //       ""
 //     )
 //       .trim()
 //       .toLowerCase();
+
+//     console.log("Recruiter email lookup:", {
+//       jobId: String(job._id),
+//       recruiterId: job.recruiterId?._id || null,
+//       resolvedEmail: recruiterEmail || null,
+//     });
 
 //     if (!recruiterEmail) {
 //       return res.status(400).json({
@@ -154,191 +258,480 @@
 //       });
 //     }
 
-//     // 9. Validate recruiter work email
-//     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recruiterEmail)) {
+//     if (!isValidEmail(recruiterEmail)) {
 //       return res.status(400).json({
 //         success: false,
 //         message: "Recruiter's official work email is invalid.",
 //       });
 //     }
 
-//     // 10. Prepare job information
-//     const jobTitle = job.jobTitle || job.title || "Job Opportunity";
-//     const clientName = job.clientName || job.client || "Not specified";
-//     const location = job.location || "Not specified";
+//     // ======================================
+//     // 12. SMTP CONFIGURATION VALIDATION
+//     // ======================================
 
-//     // 11. Escape candidate information for HTML
-//     const safeName = escapeHtml(fullName.trim());
-//     const safeEmail = escapeHtml(normalizedEmail);
-//     const safePhone = escapeHtml(phone.trim());
-//     const safeLocation = escapeHtml(currentLocation.trim());
-//     const safeVisa = escapeHtml(visaStatus.trim());
-//     const safeExperience = escapeHtml(experience.trim());
+//     const senderEmail = String(process.env.SMTP_USER || "")
+//       .trim()
+//       .toLowerCase();
+
+//     if (!senderEmail || !isValidEmail(senderEmail)) {
+//       throw new Error("SMTP_USER is missing or invalid.");
+//     }
+
+//     if (!process.env.SMTP_HOST || !process.env.SMTP_PASS) {
+//       throw new Error("SMTP configuration is incomplete.");
+//     }
+
+//     // ======================================
+//     // 13. JOB INFORMATION
+//     // ======================================
+
+//     const jobTitle = String(
+//       job.jobTitle || job.title || "Job Opportunity"
+//     );
+
+//     const clientName = String(
+//       job.clientName || job.client || "Not specified"
+//     );
+
+//     const location = String(job.location || "Not specified");
+
+//     const jobIdText = String(job._id);
+
+//     // ======================================
+//     // 14. ESCAPE HTML VALUES
+//     // ======================================
 
 //     const safeJobTitle = escapeHtml(jobTitle);
 //     const safeClient = escapeHtml(clientName);
-//     const safeJobLocation = escapeHtml(location);
-//     const safeJobId = escapeHtml(String(job._id));
+//     const safeLocation = escapeHtml(location);
+//     const safeJobId = escapeHtml(jobIdText);
 
-//     // 12. HTML email template
+//     const safeFullName = escapeHtml(cleanFullName);
+//     const safeRelocation = escapeHtml(cleanRelocation);
+//     const safeVisaStatus = escapeHtml(cleanVisaStatus);
+
+//     const safeVendorName = escapeHtml(cleanVendorName);
+//     const safeVendorEmail = escapeHtml(cleanVendorEmail);
+
+//     // ======================================
+//     // 15. PROFESSIONAL HTML EMAIL
+//     // ======================================
+
 //     const html = `
-//       <!DOCTYPE html>
-//       <html>
-//       <body style="margin:0;padding:25px;background:#f5f7fb;font-family:Arial,sans-serif;color:#334155;">
+// <!DOCTYPE html>
+// <html>
+// <head>
+//   <meta charset="UTF-8" />
+//   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+//   <title>Candidate Submission</title>
+// </head>
 
-//         <div style="max-width:650px;margin:auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+// <body style="
+//   margin:0;
+//   padding:30px 15px;
+//   background-color:#f1f5f9;
+//   font-family:Arial,Helvetica,sans-serif;
+//   color:#334155;
+// ">
 
-//           <div style="background:#081b17;padding:25px;color:#ffffff;">
-//             <h2 style="margin:0;color:#34d399;">TechBy</h2>
-//             <p style="margin:8px 0 0;color:#cbd5e1;">
-//               New Candidate Application
-//             </p>
-//           </div>
+//   <div style="
+//     max-width:650px;
+//     margin:0 auto;
+//     background:#ffffff;
+//     border:1px solid #e2e8f0;
+//     border-radius:10px;
+//     overflow:hidden;
+//   ">
 
-//           <div style="padding:25px;">
+//     <!-- HEADER -->
 
-//             <p>Dear Recruitment Team,</p>
+//     <div style="
+//       background:#0f2922;
+//       padding:25px 30px;
+//       color:#ffffff;
+//     ">
 
-//             <p>
-//               A candidate has submitted an application through
-//               the TechBy recruitment platform.
-//             </p>
+//       <img
+//   src="https://res.cloudinary.com/duju3znom/image/upload/v1796648663/Gemini_Generated_Image_m92r5pm92r5pm92r_1.png"
+//   alt="TechBy Logo"
+//   width="160"
+//   style="
+//     display:block;
+//     width:160px;
+//     max-width:100%;
+//     height:auto;
+//     border:0;
+//     outline:none;
+//     text-decoration:none;
+//   "
+// />
 
-//             <h3 style="color:#047857;">Job Information</h3>
+//       <p style="
+//         margin:8px 0 0;
+//         font-size:14px;
+//         color:#d1d5db;
+//       ">
+//         Candidate Submission Notification
+//       </p>
 
-//             <table style="width:100%;border-collapse:collapse;">
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Position</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeJobTitle}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Client</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeClient}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Location</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeJobLocation}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Job ID</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeJobId}</td>
-//               </tr>
-//             </table>
+//     </div>
 
-//             <h3 style="color:#047857;margin-top:25px;">Candidate Information</h3>
+//     <!-- EMAIL CONTENT -->
 
-//             <table style="width:100%;border-collapse:collapse;">
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Full Name</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeName}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Email</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeEmail}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Phone</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safePhone}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Current Location</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeLocation}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Visa / Work Authorization</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeVisa}</td>
-//               </tr>
-//               <tr>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;"><b>Experience</b></td>
-//                 <td style="padding:9px;border-bottom:1px solid #eee;">${safeExperience}</td>
-//               </tr>
-//             </table>
+//     <div style="padding:30px;">
 
-//             <p style="margin-top:25px;">
-//               The candidate's resume is attached to this email.
-//             </p>
+//       <p style="
+//         margin:0 0 18px;
+//         font-size:15px;
+//         line-height:1.7;
+//       ">
+//         Hello,
+//       </p>
 
-//             <p>
-//               Regards,<br/>
-//               <b>TechBy Recruitment Platform</b>
-//             </p>
+//       <p style="
+//         margin:0 0 25px;
+//         font-size:14px;
+//         line-height:1.8;
+//         color:#475569;
+//       ">
+//         A vendor has submitted a candidate for the following job
+//         opportunity through the TechBy recruitment platform.
+//         Please review the candidate details and attached resume.
+//       </p>
 
-//           </div>
+//       <!-- JOB DETAILS -->
 
-//           <div style="padding:16px 25px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
-//             This application was submitted through TechBy.
-//             <br/>
-//             <a href="https://techby.in" style="color:#059669;">
-//               www.techby.in
+//       <h3 style="
+//         margin:0 0 12px;
+//         padding-bottom:10px;
+//         border-bottom:2px solid #10b981;
+//         color:#0f766e;
+//         font-size:16px;
+//       ">
+//         Job Details
+//       </h3>
+
+//       <table style="
+//         width:100%;
+//         border-collapse:collapse;
+//         font-size:14px;
+//       ">
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;width:35%;">
+//             <strong>Position</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeJobTitle}
+//           </td>
+//         </tr>
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <strong>Client</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeClient}
+//           </td>
+//         </tr>
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <strong>Location</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeLocation}
+//           </td>
+//         </tr>
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <strong>Job ID</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeJobId}
+//           </td>
+//         </tr>
+
+//       </table>
+
+//       <!-- CANDIDATE DETAILS -->
+
+//       <h3 style="
+//         margin:28px 0 12px;
+//         padding-bottom:10px;
+//         border-bottom:2px solid #10b981;
+//         color:#0f766e;
+//         font-size:16px;
+//       ">
+//         Candidate Details
+//       </h3>
+
+//       <table style="
+//         width:100%;
+//         border-collapse:collapse;
+//         font-size:14px;
+//       ">
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;width:35%;">
+//             <strong>Candidate Name</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeFullName}
+//           </td>
+//         </tr>
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <strong>Open to Relocate</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeRelocation}
+//           </td>
+//         </tr>
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <strong>Visa / Work Authorization</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeVisaStatus}
+//           </td>
+//         </tr>
+
+//       </table>
+
+//       <!-- VENDOR DETAILS -->
+
+//       <h3 style="
+//         margin:28px 0 12px;
+//         padding-bottom:10px;
+//         border-bottom:2px solid #10b981;
+//         color:#0f766e;
+//         font-size:16px;
+//       ">
+//         Vendor Contact Details
+//       </h3>
+
+//       <table style="
+//         width:100%;
+//         border-collapse:collapse;
+//         font-size:14px;
+//       ">
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;width:35%;">
+//             <strong>Vendor Name</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             ${safeVendorName}
+//           </td>
+//         </tr>
+
+//         <tr>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <strong>Vendor Email</strong>
+//           </td>
+//           <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+//             <a
+//               href="mailto:${safeVendorEmail}"
+//               style="color:#059669;text-decoration:none;"
+//             >
+//               ${safeVendorEmail}
 //             </a>
-//           </div>
+//           </td>
+//         </tr>
 
-//         </div>
+//       </table>
 
-//       </body>
-//       </html>
-//     `;
+//       <!-- RESUME NOTICE -->
 
-//     // 13. Plain text email
+//       <div style="
+//         margin-top:28px;
+//         padding:16px;
+//         background:#ecfdf5;
+//         border:1px solid #a7f3d0;
+//         border-radius:7px;
+//       ">
+
+//         <p style="
+//           margin:0;
+//           color:#065f46;
+//           font-size:14px;
+//           line-height:1.7;
+//         ">
+//           <strong>Resume Attached</strong><br/>
+//           The candidate's resume is attached to this email
+//           for your review.
+//         </p>
+
+//       </div>
+
+//       <!-- CLOSING -->
+
+//       <p style="
+//         margin:28px 0 8px;
+//         font-size:14px;
+//         line-height:1.7;
+//         color:#475569;
+//       ">
+//         Please contact the vendor directly if you require
+//         any additional information about this candidate.
+//       </p>
+
+//       <p style="
+//         margin:20px 0 0;
+//         font-size:14px;
+//         line-height:1.7;
+//         color:#334155;
+//       ">
+//         Best regards,<br/>
+//         <strong>TechBy Recruitment Team</strong>
+//       </p>
+
+//     </div>
+
+//     <!-- FOOTER -->
+
+//     <div style="
+//       padding:18px 30px;
+//       background:#f8fafc;
+//       border-top:1px solid #e2e8f0;
+//       text-align:center;
+//     ">
+
+//       <p style="
+//         margin:0;
+//         font-size:12px;
+//         line-height:1.7;
+//         color:#64748b;
+//       ">
+//         This is an automated notification from TechBy.
+//         <br/>
+//         <a
+//           href="https://techby.in"
+//           style="color:#059669;text-decoration:none;font-weight:600;"
+//         >
+//           www.techby.in
+//         </a>
+//       </p>
+
+//     </div>
+
+//   </div>
+
+// </body>
+// </html>
+// `;
+
+//     // ======================================
+//     // 16. PLAIN TEXT EMAIL
+//     // ======================================
+
 //     const text = `
-// NEW CANDIDATE APPLICATION - TECHBY
+// CANDIDATE SUBMISSION NOTIFICATION
+// TECHBY RECRUITMENT PLATFORM
+
+// A vendor has submitted a candidate for the following job opportunity.
 
 // JOB DETAILS
+// --------------------------------
 // Position: ${jobTitle}
 // Client: ${clientName}
 // Location: ${location}
-// Job ID: ${job._id}
+// Job ID: ${jobIdText}
 
 // CANDIDATE DETAILS
-// Name: ${fullName.trim()}
-// Email: ${normalizedEmail}
-// Phone: ${phone.trim()}
-// Current Location: ${currentLocation.trim()}
-// Visa / Work Authorization: ${visaStatus.trim()}
-// Experience: ${experience.trim()}
+// --------------------------------
+// Candidate Name: ${cleanFullName}
+// Open to Relocate: ${cleanRelocation}
+// Visa / Work Authorization: ${cleanVisaStatus}
 
-// Resume is attached.
+// VENDOR CONTACT DETAILS
+// --------------------------------
+// Vendor Name: ${cleanVendorName}
+// Vendor Email: ${cleanVendorEmail}
 
-// Regards,
-// TechBy Recruitment Platform
+// RESUME
+// --------------------------------
+// The candidate's resume is attached to this email.
+
+// Please contact the vendor directly if you require additional information.
+
+// Best regards,
+// TechBy Recruitment Team
 // https://techby.in
-//     `;
+// `.trim();
 
-//     // 14. Send application email to official recruiter work email
-//     await transporter.sendMail({
+//     // ======================================
+//     // 17. SEND EMAIL ONLY TO RECRUITER
+//     // ======================================
+
+//     const safeAttachmentName = String(
+//       req.file.originalname || "resume"
+//     )
+//       .replace(/[\r\n"]/g, "_")
+//       .slice(0, 150);
+
+//     const info = await transporter.sendMail({
 //       from: {
-//         name: process.env.APPLICATION_FROM_NAME || "TechBy Recruitment",
-//         address: process.env.SMTP_USER,
+//         name:
+//           process.env.APPLICATION_FROM_NAME ||
+//           "TechBy Recruitment",
+//         address: senderEmail,
 //       },
+
+//       // The recruiter is the only recipient.
 //       to: recruiterEmail,
-//       replyTo: normalizedEmail,
-//       subject: `New Candidate Application - ${jobTitle}`,
+
+//       // Replies from the recruiter go directly to the vendor.
+//       replyTo: cleanVendorEmail,
+
+//       subject: `Candidate Submission: ${jobTitle}`,
+
 //       text,
 //       html,
+
 //       attachments: [
 //         {
-//           filename: String(req.file.originalname || "resume")
-//             .replace(/[\r\n]/g, "_"),
+//           filename: safeAttachmentName,
 //           content: req.file.buffer,
 //           contentType: req.file.mimetype,
 //         },
 //       ],
 //     });
 
-//     console.log("Job application email sent:", {
-//       jobId: String(job._id),
-//       recruiterEmail,
+//     // ======================================
+//     // 18. LOG SUCCESS
+//     // ======================================
+
+//     console.log("Job application email sent successfully:", {
+//       jobId: jobIdText,
+//       recipient: recruiterEmail,
+//       vendorName: cleanVendorName,
+//       vendorEmail: cleanVendorEmail,
+//       messageId: info.messageId,
 //     });
 
-//     // 15. Success response
+//     // ======================================
+//     // 19. SUCCESS RESPONSE
+//     // ======================================
+
 //     return res.status(200).json({
 //       success: true,
 //       message:
-//         "Your application has been successfully sent to the recruiter.",
+//         "Candidate application and resume have been successfully sent to the recruiter.",
 //     });
 
 //   } catch (error) {
-//     console.error("Job application email error:", error);
+//     console.error("Job application email error:", {
+//       message: error.message,
+//       code: error.code,
+//       response: error.response,
+//       responseCode: error.responseCode,
+//       command: error.command,
+//     });
 
 //     return res.status(500).json({
 //       success: false,
@@ -352,13 +745,35 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const nodemailer = require("nodemailer");
 const mongoose = require("mongoose");
-
 const JobRequirement = require("../models/JobRequirement");
 
 // ==========================================
-// HTML ESCAPE
+// HELPERS
 // ==========================================
 
 const escapeHtml = (value = "") =>
@@ -374,21 +789,29 @@ const escapeHtml = (value = "") =>
     return entities[char];
   });
 
+const isValidEmail = (email) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim());
+
 // ==========================================
-// APPLICATION EMAIL TRANSPORTER
-// Shared SMTP host, port and security
-// Separate application email credentials
+// APPLICATION SMTP TRANSPORTER
 // ==========================================
 
-const applicationTransporter = nodemailer.createTransport({
+const applicationSenderEmail = String(
+  process.env.APPLICATION_SMTP_USER || ""
+).trim().toLowerCase();
+
+const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
   port: Number(process.env.SMTP_PORT || 465),
   secure:
-    String(process.env.SMTP_SECURE).toLowerCase() === "true",
+    String(process.env.SMTP_SECURE || "true").toLowerCase() === "true",
   auth: {
     user: process.env.APPLICATION_SMTP_USER,
     pass: process.env.APPLICATION_SMTP_PASS,
   },
+  connectionTimeout: 15000,
+  greetingTimeout: 15000,
+  socketTimeout: 30000,
 });
 
 // ==========================================
@@ -400,25 +823,36 @@ const submitJobApplication = async (req, res) => {
     const {
       jobId,
       fullName,
-      email,
-      phone,
-      currentLocation,
+      openToRelocate,
       visaStatus,
-      experience,
-    } = req.body;
+      vendorName,
+      vendorEmail,
+    } = req.body || {};
 
     // ======================================
-    // 1. VALIDATE REQUIRED FIELDS
+    // 1. NORMALIZE INPUTS
+    // ======================================
+
+    const cleanJobId = String(jobId || "").trim();
+    const cleanFullName = String(fullName || "").trim();
+    const cleanRelocation = String(openToRelocate || "").trim();
+    const cleanVisaStatus = String(visaStatus || "").trim();
+    const cleanVendorName = String(vendorName || "").trim();
+    const cleanVendorEmail = String(vendorEmail || "")
+      .trim()
+      .toLowerCase();
+
+    // ======================================
+    // 2. REQUIRED FIELD VALIDATION
     // ======================================
 
     if (
-      !jobId ||
-      !fullName?.trim() ||
-      !email?.trim() ||
-      !phone?.trim() ||
-      !currentLocation?.trim() ||
-      !visaStatus?.trim() ||
-      !experience?.trim()
+      !cleanJobId ||
+      !cleanFullName ||
+      !cleanRelocation ||
+      !cleanVisaStatus ||
+      !cleanVendorName ||
+      !cleanVendorEmail
     ) {
       return res.status(400).json({
         success: false,
@@ -427,10 +861,10 @@ const submitJobApplication = async (req, res) => {
     }
 
     // ======================================
-    // 2. VALIDATE JOB ID
+    // 3. JOB ID VALIDATION
     // ======================================
 
-    if (!mongoose.Types.ObjectId.isValid(jobId)) {
+    if (!mongoose.Types.ObjectId.isValid(cleanJobId)) {
       return res.status(400).json({
         success: false,
         message: "Invalid job ID.",
@@ -438,46 +872,79 @@ const submitJobApplication = async (req, res) => {
     }
 
     // ======================================
-    // 3. VALIDATE EMAIL
+    // 4. CANDIDATE NAME VALIDATION
     // ======================================
 
-    const normalizedEmail = email.trim().toLowerCase();
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    if (!emailRegex.test(normalizedEmail)) {
+    if (cleanFullName.length > 100) {
       return res.status(400).json({
         success: false,
-        message: "Please enter a valid email address.",
+        message: "Candidate name cannot exceed 100 characters.",
       });
     }
 
     // ======================================
-    // 4. VALIDATE FIELD LENGTHS
+    // 5. RELOCATION VALIDATION
+    // ======================================
+
+    if (!["Yes", "No"].includes(cleanRelocation)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a valid relocation option.",
+      });
+    }
+
+    // ======================================
+    // 6. VISA STATUS VALIDATION
+    // ======================================
+
+    const allowedVisaStatuses = [
+      "US Citizen",
+      "Green Card",
+      "H1B",
+      "H4 EAD",
+      "L2 EAD",
+      "OPT",
+      "CPT",
+      "Other",
+      "Not Specified",
+    ];
+
+    if (!allowedVisaStatuses.includes(cleanVisaStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a valid visa status.",
+      });
+    }
+
+    // ======================================
+    // 7. VENDOR VALIDATION
     // ======================================
 
     if (
-      fullName.trim().length > 100 ||
-      normalizedEmail.length > 254 ||
-      phone.trim().length > 30 ||
-      currentLocation.trim().length > 150 ||
-      visaStatus.trim().length > 80 ||
-      experience.trim().length > 50
+      cleanVendorName.length > 150 ||
+      cleanVendorEmail.length > 254
     ) {
       return res.status(400).json({
         success: false,
-        message: "One or more fields exceed the allowed length.",
+        message: "Vendor information exceeds the allowed length.",
+      });
+    }
+
+    if (!isValidEmail(cleanVendorEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid vendor email address.",
       });
     }
 
     // ======================================
-    // 5. VALIDATE RESUME
+    // 8. RESUME VALIDATION
     // ======================================
 
     if (!req.file) {
       return res.status(400).json({
         success: false,
-        message: "Please upload your resume.",
+        message: "Please upload the candidate's resume.",
       });
     }
 
@@ -487,25 +954,33 @@ const submitJobApplication = async (req, res) => {
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ];
 
-    if (!allowedMimeTypes.includes(req.file.mimetype)) {
+    const allowedExtensions = /\.(pdf|doc|docx)$/i;
+
+    if (
+      !allowedMimeTypes.includes(req.file.mimetype) ||
+      !allowedExtensions.test(req.file.originalname || "")
+    ) {
       return res.status(400).json({
         success: false,
         message: "Only PDF, DOC and DOCX resumes are accepted.",
       });
     }
 
-    if (!Buffer.isBuffer(req.file.buffer)) {
+    if (
+      !Buffer.isBuffer(req.file.buffer) ||
+      req.file.size > 5 * 1024 * 1024
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Unable to process the uploaded resume.",
+        message: "Resume must not exceed 5 MB.",
       });
     }
 
     // ======================================
-    // 6. FETCH JOB AND RECRUITER
+    // 9. FETCH JOB AND RECRUITER EMAIL
     // ======================================
 
-    const job = await JobRequirement.findById(jobId)
+    const job = await JobRequirement.findById(cleanJobId)
       .populate("recruiterId", "workEmail name")
       .lean();
 
@@ -517,12 +992,10 @@ const submitJobApplication = async (req, res) => {
     }
 
     // ======================================
-    // 7. CHECK JOB STATUS
+    // 10. CHECK JOB STATUS
     // ======================================
 
-    if (
-      String(job.status || "Active").toLowerCase() !== "active"
-    ) {
+    if (String(job.status || "Active").toLowerCase() !== "active") {
       return res.status(400).json({
         success: false,
         message: "Applications are not currently open for this job.",
@@ -530,17 +1003,22 @@ const submitJobApplication = async (req, res) => {
     }
 
     // ======================================
-    // 8. GET RECRUITER OFFICIAL WORK EMAIL
+    // 11. RESOLVE RECRUITER EMAIL
     // ======================================
 
     const recruiterEmail = String(
       job.recruiterId?.workEmail ||
-        job.recruiterWorkEmail ||
-        job.workEmail ||
-        ""
-    )
-      .trim()
-      .toLowerCase();
+      job.recruiterWorkEmail ||
+      job.workEmail ||
+      job.recruiterEmail ||
+      ""
+    ).trim().toLowerCase();
+
+    console.log("Recruiter email lookup:", {
+      jobId: String(job._id),
+      recruiterId: job.recruiterId?._id || null,
+      resolvedEmail: recruiterEmail || null,
+    });
 
     if (!recruiterEmail) {
       return res.status(400).json({
@@ -550,7 +1028,7 @@ const submitJobApplication = async (req, res) => {
       });
     }
 
-    if (!emailRegex.test(recruiterEmail)) {
+    if (!isValidEmail(recruiterEmail)) {
       return res.status(400).json({
         success: false,
         message: "Recruiter's official work email is invalid.",
@@ -558,229 +1036,296 @@ const submitJobApplication = async (req, res) => {
     }
 
     // ======================================
-    // 9. CHECK SMTP CONFIGURATION
+    // 12. APPLICATION SMTP VALIDATION
     // ======================================
+
+    if (!applicationSenderEmail || !isValidEmail(applicationSenderEmail)) {
+      throw new Error(
+        "APPLICATION_SMTP_USER is missing or invalid."
+      );
+    }
 
     if (
       !process.env.SMTP_HOST ||
-      !process.env.APPLICATION_SMTP_USER ||
       !process.env.APPLICATION_SMTP_PASS
     ) {
-      return res.status(500).json({
-        success: false,
-        message: "Application email service is not configured.",
-      });
+      throw new Error(
+        "Application SMTP configuration is incomplete."
+      );
     }
 
     // ======================================
-    // 10. JOB INFORMATION
+    // 13. JOB INFORMATION
     // ======================================
 
-    const jobTitle =
-      job.jobTitle || job.title || "Job Opportunity";
+    const jobTitle = String(
+      job.jobTitle || job.title || "Job Opportunity"
+    );
 
-    const clientName =
-      job.clientName || job.client || "Not specified";
+    const clientName = String(
+      job.clientName || job.client || "Not specified"
+    );
 
-    const location = job.location || "Not specified";
+    const location = String(job.location || "Not specified");
+    const jobIdText = String(job._id);
 
     // ======================================
-    // 11. ESCAPE HTML VALUES
+    // 14. ESCAPE HTML VALUES
     // ======================================
-
-    const safeName = escapeHtml(fullName.trim());
-    const safeEmail = escapeHtml(normalizedEmail);
-    const safePhone = escapeHtml(phone.trim());
-    const safeLocation = escapeHtml(currentLocation.trim());
-    const safeVisa = escapeHtml(visaStatus.trim());
-    const safeExperience = escapeHtml(experience.trim());
 
     const safeJobTitle = escapeHtml(jobTitle);
     const safeClient = escapeHtml(clientName);
-    const safeJobLocation = escapeHtml(location);
-    const safeJobId = escapeHtml(String(job._id));
+    const safeLocation = escapeHtml(location);
+    const safeJobId = escapeHtml(jobIdText);
+
+    const safeFullName = escapeHtml(cleanFullName);
+    const safeRelocation = escapeHtml(cleanRelocation);
+    const safeVisaStatus = escapeHtml(cleanVisaStatus);
+
+    const safeVendorName = escapeHtml(cleanVendorName);
+    const safeVendorEmail = escapeHtml(cleanVendorEmail);
 
     // ======================================
-    // 12. HTML EMAIL
+    // 15. HTML EMAIL
     // ======================================
 
     const html = `
 <!DOCTYPE html>
 <html>
-<body style="margin:0;padding:25px;background:#f5f7fb;font-family:Arial,sans-serif;color:#334155;">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Candidate Submission</title>
+</head>
 
-  <div style="max-width:650px;margin:auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+<body style="margin:0;padding:30px 15px;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#334155;">
 
-    <div style="background:#081b17;padding:25px;color:#ffffff;">
-      <h2 style="margin:0;color:#34d399;">TechBy</h2>
-      <p style="margin:8px 0 0;color:#cbd5e1;">
-        New Candidate Application
+  <div style="max-width:650px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+
+    <div style="background:#0f2922;padding:25px 30px;color:#ffffff;">
+
+      <img
+        src="https://res.cloudinary.com/duju3znom/image/upload/v1796648663/Gemini_Generated_Image_m92r5pm92r5pm92r_1.png"
+        alt="TechBy Logo"
+        width="160"
+        style="display:block;width:160px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;"
+      />
+
+      <p style="margin:8px 0 0;font-size:14px;color:#d1d5db;">
+        Candidate Submission Notification
       </p>
     </div>
 
-    <div style="padding:25px;">
+    <div style="padding:30px;">
 
-      <p>Dear Recruitment Team,</p>
-
-      <p>
-        A candidate has submitted an application through
-        the TechBy recruitment platform.
+      <p style="margin:0 0 18px;font-size:15px;line-height:1.7;">
+        Hello,
       </p>
 
-      <h3 style="color:#047857;">Job Information</h3>
+      <p style="margin:0 0 25px;font-size:14px;line-height:1.8;color:#475569;">
+        A vendor has submitted a candidate for the following job opportunity through the TechBy recruitment platform. Please review the candidate details and attached resume.
+      </p>
 
-      <table style="width:100%;border-collapse:collapse;">
+      <h3 style="margin:0 0 12px;padding-bottom:10px;border-bottom:2px solid #10b981;color:#0f766e;font-size:16px;">
+        Job Details
+      </h3>
+
+      <table style="width:100%;border-collapse:collapse;font-size:14px;">
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Position</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeJobTitle}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;width:35%;"><strong>Position</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeJobTitle}</td>
         </tr>
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Client</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeClient}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;"><strong>Client</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeClient}</td>
         </tr>
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Location</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeJobLocation}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;"><strong>Location</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeLocation}</td>
         </tr>
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Job ID</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeJobId}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;"><strong>Job ID</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeJobId}</td>
         </tr>
       </table>
 
-      <h3 style="color:#047857;margin-top:25px;">Candidate Information</h3>
+      <h3 style="margin:28px 0 12px;padding-bottom:10px;border-bottom:2px solid #10b981;color:#0f766e;font-size:16px;">
+        Candidate Details
+      </h3>
 
-      <table style="width:100%;border-collapse:collapse;">
+      <table style="width:100%;border-collapse:collapse;font-size:14px;">
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Full Name</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeName}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;width:35%;"><strong>Candidate Name</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeFullName}</td>
         </tr>
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Email</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeEmail}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;"><strong>Open to Relocate</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeRelocation}</td>
         </tr>
         <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Phone</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safePhone}</td>
-        </tr>
-        <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Current Location</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeLocation}</td>
-        </tr>
-        <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Visa / Work Authorization</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeVisa}</td>
-        </tr>
-        <tr>
-          <td style="padding:9px;border-bottom:1px solid #eee;"><b>Experience</b></td>
-          <td style="padding:9px;border-bottom:1px solid #eee;">${safeExperience}</td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;"><strong>Visa / Work Authorization</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeVisaStatus}</td>
         </tr>
       </table>
 
-      <p style="margin-top:25px;">
-        The candidate's resume is attached to this email.
+      <h3 style="margin:28px 0 12px;padding-bottom:10px;border-bottom:2px solid #10b981;color:#0f766e;font-size:16px;">
+        Vendor Contact Details
+      </h3>
+
+      <table style="width:100%;border-collapse:collapse;font-size:14px;">
+        <tr>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;width:35%;"><strong>Vendor Name</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">${safeVendorName}</td>
+        </tr>
+        <tr>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;"><strong>Vendor Email</strong></td>
+          <td style="padding:11px 8px;border-bottom:1px solid #e2e8f0;">
+            <a href="mailto:${safeVendorEmail}" style="color:#059669;text-decoration:none;">
+              ${safeVendorEmail}
+            </a>
+          </td>
+        </tr>
+      </table>
+
+      <div style="margin-top:28px;padding:16px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:7px;">
+        <p style="margin:0;color:#065f46;font-size:14px;line-height:1.7;">
+          <strong>Resume Attached</strong><br/>
+          The candidate's resume is attached to this email for your review.
+        </p>
+      </div>
+
+      <p style="margin:28px 0 8px;font-size:14px;line-height:1.7;color:#475569;">
+        Please contact the vendor directly if you require any additional information about this candidate.
       </p>
 
-      <p>
-        Regards,<br/>
-        <b>TechBy Recruitment Platform</b>
+      <p style="margin:20px 0 0;font-size:14px;line-height:1.7;color:#334155;">
+        Best regards,<br/>
+        <strong>TechBy Recruitment Team</strong>
       </p>
 
     </div>
 
-    <div style="padding:16px 25px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
-      This application was submitted through TechBy.
-      <br/>
-      <a href="https://techby.in" style="color:#059669;">
-        www.techby.in
-      </a>
+    <div style="padding:18px 30px;background:#f8fafc;border-top:1px solid #e2e8f0;text-align:center;">
+      <p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">
+        This is an automated notification from TechBy.<br/>
+        <a href="https://techby.in" style="color:#059669;text-decoration:none;font-weight:600;">
+          www.techby.in
+        </a>
+      </p>
     </div>
 
   </div>
-
 </body>
 </html>
 `;
 
     // ======================================
-    // 13. PLAIN TEXT EMAIL
+    // 16. PLAIN TEXT EMAIL
     // ======================================
 
     const text = `
-NEW CANDIDATE APPLICATION - TECHBY
+CANDIDATE SUBMISSION NOTIFICATION
+TECHBY RECRUITMENT PLATFORM
+
+A vendor has submitted a candidate for the following job opportunity.
 
 JOB DETAILS
+--------------------------------
 Position: ${jobTitle}
 Client: ${clientName}
 Location: ${location}
-Job ID: ${job._id}
+Job ID: ${jobIdText}
 
 CANDIDATE DETAILS
-Name: ${fullName.trim()}
-Email: ${normalizedEmail}
-Phone: ${phone.trim()}
-Current Location: ${currentLocation.trim()}
-Visa / Work Authorization: ${visaStatus.trim()}
-Experience: ${experience.trim()}
+--------------------------------
+Candidate Name: ${cleanFullName}
+Open to Relocate: ${cleanRelocation}
+Visa / Work Authorization: ${cleanVisaStatus}
 
-Resume is attached.
+VENDOR CONTACT DETAILS
+--------------------------------
+Vendor Name: ${cleanVendorName}
+Vendor Email: ${cleanVendorEmail}
 
-Regards,
-TechBy Recruitment Platform
+RESUME
+--------------------------------
+The candidate's resume is attached to this email.
+
+Please contact the vendor directly if you require additional information.
+
+Best regards,
+TechBy Recruitment Team
 https://techby.in
-    `.trim();
+`.trim();
 
     // ======================================
-    // 14. SEND EMAIL
+    // 17. SEND EMAIL ONLY TO RECRUITER
     // ======================================
 
-    await applicationTransporter.sendMail({
+    const safeAttachmentName = String(
+      req.file.originalname || "resume"
+    )
+      .replace(/[\r\n"]/g, "_")
+      .slice(0, 150);
+
+    const info = await transporter.sendMail({
       from: {
         name:
           process.env.APPLICATION_FROM_NAME ||
-          "TechBy Applications",
-        address: process.env.APPLICATION_SMTP_USER,
+          "TechBy Recruitment",
+        address: applicationSenderEmail,
       },
 
+      // Recruiter is the only recipient.
       to: recruiterEmail,
 
-      replyTo: normalizedEmail,
+      // Replies go directly to the vendor.
+      replyTo: cleanVendorEmail,
 
-      subject: `New Candidate Application - ${jobTitle}`,
+      subject: `Candidate Submission: ${jobTitle}`,
 
       text,
       html,
 
       attachments: [
         {
-          filename: String(req.file.originalname || "resume")
-            .replace(/[\r\n"]/g, "_")
-            .slice(0, 150),
-
+          filename: safeAttachmentName,
           content: req.file.buffer,
-
           contentType: req.file.mimetype,
         },
       ],
     });
 
-    console.log("Job application email sent:", {
-      jobId: String(job._id),
-      recruiterEmail,
-      sender: process.env.APPLICATION_SMTP_USER,
+    // ======================================
+    // 18. LOG SUCCESS
+    // ======================================
+
+    console.log("Job application email sent successfully:", {
+      jobId: jobIdText,
+      sender: applicationSenderEmail,
+      recipient: recruiterEmail,
+      vendorName: cleanVendorName,
+      vendorEmail: cleanVendorEmail,
+      messageId: info.messageId,
     });
 
     // ======================================
-    // 15. SUCCESS
+    // 19. SUCCESS RESPONSE
     // ======================================
 
     return res.status(200).json({
       success: true,
       message:
-        "Your application has been successfully sent to the recruiter.",
+        "Candidate application and resume have been successfully sent to the recruiter.",
     });
   } catch (error) {
-    console.error("Job application email error:", error);
+    console.error("Job application email error:", {
+      message: error.message,
+      code: error.code,
+      response: error.response,
+      responseCode: error.responseCode,
+      command: error.command,
+    });
 
     return res.status(500).json({
       success: false,
