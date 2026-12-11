@@ -202,6 +202,40 @@
 //   }
 // };
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const Recruiter = require("../models/Recruiter");
 
 // ==========================================
@@ -210,74 +244,130 @@ const Recruiter = require("../models/Recruiter");
 // ==========================================
 exports.registerRecruiter = async (req, res, next) => {
   try {
-    const { name, companyName, phone, jobTitle, linkedinUrl } = req.body;
+    const {
+      name,
+      workEmail,
+      companyName,
+      phone,
+      jobTitle,
+      linkedinUrl,
+    } = req.body;
 
     const firebaseUser = req.firebaseUser;
 
-    if (!firebaseUser || !firebaseUser.uid || !firebaseUser.email) {
+    if (!firebaseUser?.uid || !firebaseUser?.email) {
       return res.status(401).json({
         success: false,
         message: "Invalid Firebase authentication.",
       });
     }
 
-    // Personal email from verified Firebase account
-    const email = firebaseUser.email.toLowerCase().trim();
+    const email = firebaseUser.email.trim().toLowerCase();
 
-    if (!name || typeof name !== "string" || name.trim().length < 2) {
+    // Validate all mandatory fields
+    const requiredFields = {
+      name,
+      workEmail,
+      companyName,
+      phone,
+      jobTitle,
+      linkedinUrl,
+    };
+
+    for (const [field, value] of Object.entries(requiredFields)) {
+      if (typeof value !== "string" || !value.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: `${field} is required.`,
+        });
+      }
+    }
+
+    const cleanName = name.trim();
+    const cleanWorkEmail = workEmail.trim().toLowerCase();
+    const cleanCompany = companyName.trim();
+    const cleanPhone = phone.trim();
+    const cleanJobTitle = jobTitle.trim();
+    const cleanLinkedin = linkedinUrl.trim();
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (cleanName.length < 2 || cleanCompany.length < 2) {
       return res.status(400).json({
         success: false,
-        message: "Please enter a valid full name.",
+        message: "Name and company must contain at least 2 characters.",
+      });
+    }
+
+    if (!emailRegex.test(email) || !emailRegex.test(cleanWorkEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide valid email addresses.",
+      });
+    }
+
+    if (!/^[+]?[0-9\s()-]{7,20}$/.test(cleanPhone)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid phone number.",
+      });
+    }
+
+    let linkedin;
+
+    try {
+      linkedin = new URL(cleanLinkedin);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid LinkedIn profile URL.",
       });
     }
 
     if (
-      !companyName ||
-      typeof companyName !== "string" ||
-      companyName.trim().length < 2
+      !["linkedin.com", "www.linkedin.com"].includes(
+        linkedin.hostname.toLowerCase()
+      ) ||
+      !linkedin.pathname.startsWith("/in/")
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please enter your company name.",
+        message: "Please provide a valid LinkedIn personal profile URL.",
       });
     }
 
-    // Check whether this Firebase account is already registered
+    // Check existing Firebase account
     const existingRecruiter = await Recruiter.findOne({
       firebaseUid: firebaseUser.uid,
     });
 
     if (existingRecruiter) {
-      return res.status(200).json({
-        success: true,
-        message: "Recruiter account already exists.",
-        recruiter: existingRecruiter,
+      // Do not silently ignore newly submitted profile details.
+      return res.status(409).json({
+        success: false,
+        message: "Recruiter account already exists. Please sign in.",
       });
     }
 
-    // Prevent the same personal email from being linked to another UID
+    // Check duplicate personal email
     const existingEmail = await Recruiter.findOne({ email });
 
     if (existingEmail) {
       return res.status(409).json({
         success: false,
-        message: "A recruiter account already exists with this email.",
+        message: "A recruiter account already exists with this personal email.",
       });
     }
 
     const recruiter = await Recruiter.create({
       firebaseUid: firebaseUser.uid,
-      name: name.trim(),
+      name: cleanName,
       email,
-      workEmail: "",
-      companyName: companyName.trim(),
-      phone: typeof phone === "string" ? phone.trim() : "",
-      jobTitle:
-        typeof jobTitle === "string" && jobTitle.trim()
-          ? jobTitle.trim()
-          : "US IT Recruiter",
-      linkedinUrl:
-        typeof linkedinUrl === "string" ? linkedinUrl.trim() : "",
+      workEmail: cleanWorkEmail,
+      companyName: cleanCompany,
+      phone: cleanPhone,
+      jobTitle: cleanJobTitle,
+      linkedinUrl: cleanLinkedin,
       status: "active",
       lastLoginAt: new Date(),
     });
@@ -287,6 +377,7 @@ exports.registerRecruiter = async (req, res, next) => {
       message: "Recruiter account created successfully.",
       recruiter,
     });
+
   } catch (error) {
     if (error.code === 11000) {
       return res.status(409).json({
@@ -298,6 +389,7 @@ exports.registerRecruiter = async (req, res, next) => {
     next(error);
   }
 };
+
 
 // ==========================================
 // GET LOGGED-IN RECRUITER

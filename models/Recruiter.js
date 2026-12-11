@@ -8,31 +8,35 @@
 //       required: true,
 //       unique: true,
 //       trim: true,
-//       index: true,
+//     },
+
+//     // Personal email used for Firebase login
+//     email: {
+//       type: String,
+//       required: true,
+//       unique: true,
+//       lowercase: true,
+//       trim: true,
+//     },
+
+//     // Optional official/work email
+//     workEmail: {
+//       type: String,
+//       default: "",
+//       lowercase: true,
+//       trim: true,
 //     },
 
 //     name: {
 //       type: String,
 //       required: true,
 //       trim: true,
-//       minlength: 2,
-//       maxlength: 100,
-//     },
-
-//     email: {
-//       type: String,
-//       required: true,
-//       lowercase: true,
-//       trim: true,
-//       unique: true,
-//       index: true,
 //     },
 
 //     companyName: {
 //       type: String,
 //       required: true,
 //       trim: true,
-//       maxlength: 150,
 //     },
 
 //     phone: {
@@ -55,14 +59,13 @@
 
 //     status: {
 //       type: String,
-//       enum: ["active", "suspended"],
+//       enum: ["active", "inactive", "suspended"],
 //       default: "active",
-//       index: true,
 //     },
 
 //     lastLoginAt: {
 //       type: Date,
-//       default: Date.now,
+//       default: null,
 //     },
 //   },
 //   {
@@ -71,6 +74,16 @@
 // );
 
 // module.exports = mongoose.model("Recruiter", recruiterSchema);
+
+
+
+
+
+
+
+
+
+
 
 const mongoose = require("mongoose");
 
@@ -92,10 +105,10 @@ const recruiterSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Optional official/work email
+    // Official work email
     workEmail: {
       type: String,
-      default: "",
+      required: true,
       lowercase: true,
       trim: true,
     },
@@ -114,19 +127,19 @@ const recruiterSchema = new mongoose.Schema(
 
     phone: {
       type: String,
-      default: "",
+      required: false,
       trim: true,
     },
 
     jobTitle: {
       type: String,
-      default: "US IT Recruiter",
+      required: true,
       trim: true,
     },
 
     linkedinUrl: {
       type: String,
-      default: "",
+      required: false,
       trim: true,
     },
 

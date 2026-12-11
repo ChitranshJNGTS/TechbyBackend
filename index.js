@@ -18,6 +18,8 @@ connectDB();
 // ================= APP =================
 const app = express();
 
+
+
 // Trust the proxy so Express can read the real client IP.
 app.set("trust proxy", 1);
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
@@ -118,7 +120,9 @@ const emailApplicationRoutes = require("./routes/emailApplicationRoutes");
 const adminRequirementMailRoutes = require(
   "./routes/adminRequirementMailRoutes"
 );
-
+const candidateSubmissionRoutes = require(
+  "./routes/candidateSubmissionRoutes"
+);
 // Public job listings: higher request limit
 app.use(
   "/api/recruiter/jobs/public",
@@ -149,6 +153,10 @@ app.use("/api/email-applications", emailApplicationRoutes);
 app.use(
   "/api/admin/requirement-mail",
   adminRequirementMailRoutes
+);
+app.use(
+  "/api/candidate-submissions",
+  candidateSubmissionRoutes
 );
 // ================= HEALTH CHECK =================
 app.get("/", (req, res) => {
